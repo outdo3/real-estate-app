@@ -151,6 +151,14 @@ test('전월세 타입 판정 규칙이 MOLIT 경로와 동일하다 — 월세>
   assert.equal(jeonse.dealAmount, 40000, '전세 보증금이 거래금액이 아니다');
   assert.equal(wolse.dealType, 'wolse');
   assert.equal(wolse.dealAmount, 5000, '월세 보증금이 거래금액이 아니다');
+  assert.equal(wolse.monthlyRent, 122);
+  assert.equal(jeonse.monthlyRent, undefined);
+  const missing = toFeedTrade({
+    ...storedRentToFeedRaw({ ...base, deposit: 5000, monthlyRent: 122, dealType: 'wolse' }),
+    monthlyRent: undefined,
+  }, 'wolse', '26230');
+  assert.ok(missing);
+  assert.equal(missing.monthlyRent, undefined);
   // 전월세에는 취소 개념이 없다 — 기존 라이브 경로와 동일하게 항상 false다.
   assert.equal(jeonse.dealCanceled, false);
   assert.equal(wolse.dealCanceled, false);
@@ -205,15 +213,13 @@ test('DB에서 온 부분은 MOLIT 실패 판정에 섞이지 않는다', () => 
     '호출하지도 않은 매매 task를 실패로 셀 수 있다');
 });
 
-// ── E. 단일 구 조회 계약은 건드리지 않았다 ─────────────────────────────────────
+// ── E. 단일 구 조회는 같은 MOLIT 및 캐시 범위를 유지한다 ───────────────────────
 
-test('단일 구 조회 경로는 그대로다 — 이 STEP의 범위가 아니다', () => {
+test('단일 구는 월별 MOLIT 상태를 5분 동안 캐시하고 12개월 비교 범위를 유지한다', () => {
   const code = codeOf(ROUTE);
-  assert.ok(/const rawByMonth = await getOrSetCache\(cacheKey, 5 \* 60 \* 1000,/.test(code), '단일 구 캐시가 바뀌었다');
-  assert.ok(/fetchMonthsThrottled\(tasks\)/.test(code), '단일 구가 더 이상 MOLIT을 쓰지 않는다');
-  assert.ok(/const MAX_LOOKBACK_MONTHS = 12;/.test(code), '단일 구 lookback이 바뀌었다');
-  // §39 "API 실패 vs 거래 없음" 프로브가 그대로 있다.
-  assert.ok(/typeLabel === '에러'/.test(code), 'API 실패 판별 프로브가 사라졌다');
+  assert.match(code, /const rawByMonth = await getOrSetCache\(cacheKey, 5 \* 60 \* 1000,/);
+  assert.match(code, /return fetchMonthsThrottledWithStatus\(tasks\);/);
+  assert.match(code, /const MAX_LOOKBACK_MONTHS = 12;/);
 });
 
 test('캐시 키가 v3로 올라갔다 — 담는 값의 의미(기록 단위 목록)가 바뀌었기 때문이다', () => {

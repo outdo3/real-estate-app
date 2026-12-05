@@ -214,7 +214,7 @@ export async function GET(request: Request) {
           const key: PyeongLookupKey = { name: item.name, dong: item.dong || '', aptSeq: item.aptSeq ?? null, rawAreaM2: item.areaNum };
           lookupKeys.set(pyeongLookupKeyId(key), key);
         }
-        const pyeongMap = await resolveTrustworthyPyeongBatch(prisma, Array.from(lookupKeys.values()));
+        const pyeongMap = await resolveTrustworthyPyeongBatch(prisma, Array.from(lookupKeys.values())).catch(() => new Map());
         data = data.map((item: any) => {
           if (item.areaNum == null) return { ...item, pyung: null };
           const key: PyeongLookupKey = { name: item.name, dong: item.dong || '', aptSeq: item.aptSeq ?? null, rawAreaM2: item.areaNum };

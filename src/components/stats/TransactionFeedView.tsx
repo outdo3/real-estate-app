@@ -19,6 +19,7 @@ import { canShowStatsEmpty } from '@/lib/stats/view-state';
 import ErrorState from '@/components/ui/ErrorState';
 import InlineLoading from '@/components/ui/InlineLoading';
 import { formatPercentChange, directionColor } from '@/lib/stats-format';
+import { volumePeriodRangeText } from '@/lib/stats/volume-period';
 import styles from './TransactionFeedView.module.css';
 import StatsUnsupportedRegion from './StatsUnsupportedRegion';
 import { isStatsUnsupportedResponse } from '@/lib/region/stats-gate';
@@ -59,6 +60,7 @@ interface FeedTradeRow {
   lawdCd: string;
   dealType: 'sale' | 'jeonse' | 'wolse';
   dealAmount: number;
+  monthlyRent?: number; // 만원
   excluUseArea: number | null;
   floorRaw: string | number | null;
   dealDate: string;
@@ -226,6 +228,10 @@ export default function TransactionFeedView({
   // 목록이 잠깐 비었다가 다시 차는 깜빡임이 "느리다"는 체감의 큰 부분이었다.
   const { trades: visibleTrades, isStale } = resolveVisibleFeed(pages, queryKey);
   const displayGroups = useMemo(() => groupTradesByDate(visibleTrades), [visibleTrades]);
+  const districtPartial = data?.partial && !data.region.sidoAll;
+  const rentSelected = dealType === 'jeonse' || dealType === 'wolse';
+  const sourceLabel = rentSelected ? '전월세' : '실거래';
+  const districtPartialMessage = `선택한 기간의 일부 ${sourceLabel} 데이터를 불러오지 못했어요.`;
 
   return (
     <div className={styles.wrap}>
@@ -238,7 +244,7 @@ export default function TransactionFeedView({
       </div>
       <div className={styles.dealTypeRow}>
         {DEAL_TYPE_OPTIONS.map((d) => (
-          <button key={d.value || 'all'} className={`${styles.dealChip} ${dealType === d.value ? styles.dealChipActive : ''}`} onClick={() => handleDealTypeChange(d.value)}>
+          <button key={d.value || 'all'} className={`${styles.dealChip} ${dealType === d.value ? styles.dealChipActive : ''}`} aria-pressed={dealType === d.value} onClick={() => handleDealTypeChange(d.value)}>
             {d.label}
           </button>
         ))}
@@ -255,7 +261,13 @@ export default function TransactionFeedView({
       ) : !data ? (
         <InlineLoading message="실거래 데이터를 확인하고 있어요..." />
       ) : data?.apiError ? (
-        <ErrorState variant="section" message="국토교통부 실거래 API 응답이 지연되고 있어요. 잠시 후 다시 시도해주세요." />
+        <ErrorState variant="section" message={`국토교통부 ${data.region.sidoAll ? '실거래' : sourceLabel} API 응답이 지연되고 있어요. 잠시 후 다시 시도해주세요.`} />
+      ) : data.partial && data.summary.totalCount === 0 ? (
+        <ErrorState
+          variant="section"
+          message={districtPartial ? districtPartialMessage
+            : `일부 지역의 ${sourceLabel} 데이터를 불러오지 못해 거래 건수를 확인할 수 없어요.`}
+        />
       ) : canShowStatsEmpty({ hasResponse: true, isFetching: isLoading && offset === 0, hasError: false }) &&
         !isStale && data.summary.totalCount === 0 && visibleTrades.length === 0 ? (
         <Empty variant="noData" title={`${displayRegionName}, ${PERIOD_OPTIONS.find((p) => p.preset === preset)?.label || ''} 기간 내 실거래가 없어요.`} description="다른 기간을 선택해보세요." showMascot={false} />
@@ -263,12 +275,15 @@ export default function TransactionFeedView({
         <>
           {data.partial && (
             <div className={styles.partialBanner}>
-              일부 지역({data.failedDistricts.length}곳) 데이터 조회가 지연되고 있어요. 나머지 지역 실거래만 우선 표시합니다.
+              {districtPartial ? `${districtPartialMessage} 조회된 거래만 표시합니다.`
+                : `일부 지역(${data.failedDistricts.length}곳) 데이터 조회가 지연되고 있어요. 나머지 지역 실거래만 우선 표시합니다.`}
             </div>
           )}
 
           <div className={styles.summaryCard}>
-            <div className={styles.summaryTitle}>{displayRegionName} · {data.period.label}</div>
+            <div className={styles.summaryTitle}>
+              {displayRegionName} · {data.period.label} · {volumePeriodRangeText(data.period)} · {DEAL_TYPE_LABEL[dealType] ?? '전체 거래'}
+            </div>
             <div className={styles.summaryGrid}>
               <div className={styles.summaryItem}><span className={styles.summaryValue}>{data.summary.verifiedCount}</span><span className={styles.summaryLabel}>실거래</span></div>
               <div className={styles.summaryItem}><span className={styles.summaryValue}>{data.summary.recordHighCount}</span><span className={styles.summaryLabel}>{data.recordHighCoverageLabel}최고가</span></div>
@@ -312,7 +327,14 @@ export default function TransactionFeedView({
                     {t.dealCanceled && <Badge variant="warning">취소</Badge>}
                   </div>
                   <div className={styles.tradeRowMid}>
-                    <span className={styles.tradePrice}>{t.priceLabel}</span>
+                    <span className={styles.tradePrice}>
+                      {t.dealType === 'wolse' ? `보증금 ${t.priceLabel}` : t.dealType === 'jeonse' ? `전세금 ${t.priceLabel}` : t.priceLabel}
+                    </span>
+                    {t.dealType === 'wolse' && (
+                      <span className={styles.tradePrice}>
+                        {t.monthlyRent && t.monthlyRent > 0 ? `월세 ${t.monthlyRent.toLocaleString('ko-KR')}만 원` : '월세 금액 미확인'}
+                      </span>
+                    )}
                     {t.changeAmount != null && !t.dealCanceled && (
                       <span className={styles.tradeChange} style={{ color: directionColor(t.changeAmount) }}>
                         {t.changeAmount > 0 ? '+' : ''}{(t.changeAmount / 10000).toFixed(t.changeAmount % 10000 === 0 ? 0 : 1)}억 ({formatPercentChange(t.changePct)})
