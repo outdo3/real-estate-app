@@ -202,8 +202,8 @@ export const GYEONGGI_8_OPEN = resolveGyeonggi8Open(GYEONGGI_BETA_ENABLED, GYEON
 // G2 데이터 적재·검증이 끝난 지역만 Preview 환경변수(`NEXT_PUBLIC_GYEONGGI_EXPANSION_PREVIEW=true` 및
 // `NEXT_PUBLIC_GYEONGGI_EXPANSION_LAWDCDS=41135,...`)로 선택적으로 열 수 있다. Production 빌드에서는 항상 닫힘.
 
-/** Wave 1 9개 지역 Production 공개 스위치. **false = Production 비공개(현재).** 사용자 최종 승인 뒤에만 true로 전환 후 재배포. */
-export const GYEONGGI_WAVE1_PUBLIC_ENABLED = false;
+/** Wave 1 9개 지역 Production 공개 스위치. G4-LIVE 사용자 최종 승인으로 true 활성화. */
+export const GYEONGGI_WAVE1_PUBLIC_ENABLED = true;
 
 export const GYEONGGI_WAVE1_LAWDCDS = [
   '41135', // 성남시 분당구

@@ -47,6 +47,18 @@
       "schedule": "0 0 * * *"
     },
     {
+      "path": "/api/cron/sale-sync?mode=apply&scope=gyeonggi-wave1",
+      "schedule": "15 20 * * *"
+    },
+    {
+      "path": "/api/cron/rent-sync?mode=apply&scope=gyeonggi-wave1",
+      "schedule": "15 21 * * *"
+    },
+    {
+      "path": "/api/cron/sale-recheck?mode=apply&scope=gyeonggi-wave1",
+      "schedule": "15 0 * * *"
+    },
+    {
       "path": "/api/cron/officetel-sale-sync?mode=apply",
       "schedule": "0 1 * * *"
     },
