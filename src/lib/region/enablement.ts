@@ -337,7 +337,12 @@ export function resolveGyeonggiExpansionDbOnly(expansionLawdCds: readonly string
  * 닫힌 구와 부산은 false(부산은 검증된 DB-first + 잔여 실시간 유지).
  */
 export function isDbOnlyLawdCd(lawdCd: string | null | undefined): boolean {
-  return resolveDbOnly(SEOUL_17_OPEN, lawdCd) || resolveSeoul8DbOnly(SEOUL_BETA_ENABLED, lawdCd) || resolveGyeonggiDbOnly(GYEONGGI_8_OPEN, lawdCd);
+  return (
+    resolveDbOnly(SEOUL_17_OPEN, lawdCd) ||
+    resolveSeoul8DbOnly(SEOUL_BETA_ENABLED, lawdCd) ||
+    resolveGyeonggiDbOnly(GYEONGGI_8_OPEN, lawdCd) ||
+    resolveGyeonggiExpansionDbOnly(GYEONGGI_EXPANSION_LAWDCDS, lawdCd)
+  );
 }
 
 /** 경기 G1+ 확장 allowlist 전용 DB-only 판정. */
