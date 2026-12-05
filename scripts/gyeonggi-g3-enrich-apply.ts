@@ -145,6 +145,8 @@ async function run() {
   const args = process.argv.slice(2);
   const sampleArg = args.find((a) => a.startsWith('--sample-geocode='));
   const sampleCount = sampleArg ? Number(sampleArg.split('=')[1]) : 0;
+  const limitArg = args.find((a) => a.startsWith('--limit='));
+  const limitCount = limitArg ? Number(limitArg.split('=')[1]) : null;
   const applyMasters = args.includes('--apply-masters');
   const applyCoords = args.includes('--apply-coords');
 
@@ -256,6 +258,253 @@ async function run() {
         callsUsed,
       });
     }
+  }
+
+  if (applyMasters) {
+    const runId = `g3-apply-masters-${Date.now()}-${randomBytes(2).toString('hex')}`;
+    const slice = limitCount != null ? masterPlan.candidates.slice(0, limitCount) : masterPlan.candidates;
+    const beforeCount = await prisma.apartmentMaster.count({
+      where: { sggCd: { in: [...GYEONGGI_WAVE1_DISTRICTS, ...GYEONGGI_EXISTING_8_DISTRICTS] } },
+    });
+
+    const data = slice.map((c) => ({
+      aptSeq: c.aptSeq,
+      name: c.name,
+      normalizedName: c.normalizedName,
+      sido: c.sido,
+      sigungu: c.sigungu,
+      sggCd: c.sggCd,
+      umdName: c.umdName,
+      jibun: c.jibun,
+      buildYear: c.buildYear,
+      latitude: null,
+      longitude: null,
+      geocodeQuality: null,
+    }));
+
+    const res = data.length > 0
+      ? await prisma.apartmentMaster.createMany({ data, skipDuplicates: true })
+      : { count: 0 };
+
+    const insertedRows = data.length > 0
+      ? await prisma.apartmentMaster.findMany({
+          where: { aptSeq: { in: data.map((d) => d.aptSeq) } },
+          select: { id: true, aptSeq: true, sggCd: true },
+        })
+      : [];
+
+    const afterCount = await prisma.apartmentMaster.count({
+      where: { sggCd: { in: [...GYEONGGI_WAVE1_DISTRICTS, ...GYEONGGI_EXISTING_8_DISTRICTS] } },
+    });
+
+    writeJson(path.join(MANIFESTS_DIR, `${runId}.json`), {
+      runId,
+      mode: 'APPLY_MASTERS',
+      plannedCount: slice.length,
+      insertedCount: res.count,
+      beforeCount,
+      afterCount,
+      insertedIds: insertedRows.map((r) => r.id),
+      insertedAptSeqs: insertedRows.map((r) => r.aptSeq),
+    });
+
+    console.log(
+      JSON.stringify(
+        {
+          runId,
+          mode: 'APPLY_MASTERS',
+          plannedCount: slice.length,
+          insertedCount: res.count,
+          beforeCount,
+          afterCount,
+        },
+        null,
+        2
+      )
+    );
+    await prisma.$disconnect();
+    return;
+  }
+
+  if (applyCoords) {
+    const runId = `g3-apply-coords-${Date.now()}-${randomBytes(2).toString('hex')}`;
+    const restKey = getKakaoRestKey();
+    const cpPath = path.join(STATE_DIR, 'coord-checkpoint.json');
+    const cp: {
+      totalCallsUsed: number;
+      results: Record<string, { status: string; reverseVerified: boolean; lat: number | null; lng: number | null; at: string }>;
+    } = fs.existsSync(cpPath)
+      ? JSON.parse(fs.readFileSync(cpPath, 'utf8'))
+      : { totalCallsUsed: 0, results: {} };
+
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const maxCallsBudget = 3566;
+    const updatedManifest: Array<{
+      id: number;
+      aptSeq: string;
+      prevLat: number | null;
+      prevLng: number | null;
+      prevQuality: string | null;
+      newLat: number;
+      newLng: number;
+      newQuality: 'exact';
+    }> = [];
+
+    let attempted = 0;
+    let verifiedCount = 0;
+    let failedCount = 0;
+    let updatedCount = 0;
+    let updateFailedCount = 0;
+    let runCallsUsed = 0;
+    let consecutiveApiErrors = 0;
+    let stoppedReason: string | null = null;
+
+    const queries = limitCount != null ? coordPlan.queries.slice(0, limitCount) : coordPlan.queries;
+
+    for (const q of queries) {
+      if (cp.results[q.aptSeq]) continue;
+      if (cp.totalCallsUsed + 2 > maxCallsBudget) {
+        stoppedReason = `CALL_CAP_REACHED:${cp.totalCallsUsed}/${maxCallsBudget}`;
+        break;
+      }
+      if (consecutiveApiErrors >= 5) {
+        stoppedReason = `CONSECUTIVE_API_ERRORS:${consecutiveApiErrors}`;
+        break;
+      }
+
+      const m = wave1Masters.find((x) => x.aptSeq === q.aptSeq);
+      if (!m || m.latitude != null || m.longitude != null) continue;
+
+      attempted++;
+      await sleep(60);
+
+      try {
+        const fullSigungu = gyeonggiSigungu(m.sggCd ?? '') ?? getRegionByLawdCd(m.sggCd ?? '')?.name ?? '';
+        const lotTarget = { sigungu: fullSigungu, dong: m.umdName ?? '', jibun: m.jibun ?? '' };
+        const fwd = await safeKakaoSearchAddress(q.addressQuery, restKey);
+        cp.totalCallsUsed++;
+        runCallsUsed++;
+        consecutiveApiErrors = 0;
+
+        const fwdClass = classifyForward(fwd.documents as any, lotTarget);
+        if (fwdClass.status === 'EXACT' && fwdClass.lat != null && fwdClass.lng != null) {
+          await sleep(60);
+          const rev = await safeKakaoReverseGeocode(fwdClass.lat, fwdClass.lng, restKey);
+          cp.totalCallsUsed++;
+          runCallsUsed++;
+          const revOk = ggVerifyReverseLot(rev.documents[0] ?? null, lotTarget);
+          if (revOk === 'VERIFIED') {
+            verifiedCount++;
+            try {
+              const upd = await prisma.apartmentMaster.updateMany({
+                where: { id: m.id, latitude: null, longitude: null },
+                data: {
+                  latitude: fwdClass.lat,
+                  longitude: fwdClass.lng,
+                  geocodeQuality: 'exact',
+                },
+              });
+              if (upd.count === 1) {
+                updatedCount++;
+                updatedManifest.push({
+                  id: m.id,
+                  aptSeq: q.aptSeq,
+                  prevLat: m.latitude,
+                  prevLng: m.longitude,
+                  prevQuality: m.geocodeQuality,
+                  newLat: fwdClass.lat,
+                  newLng: fwdClass.lng,
+                  newQuality: 'exact',
+                });
+              }
+            } catch {
+              updateFailedCount++;
+            }
+            cp.results[q.aptSeq] = {
+              status: 'VERIFIED',
+              reverseVerified: true,
+              lat: fwdClass.lat,
+              lng: fwdClass.lng,
+              at: new Date().toISOString(),
+            };
+          } else {
+            failedCount++;
+            cp.results[q.aptSeq] = {
+              status: revOk,
+              reverseVerified: false,
+              lat: null,
+              lng: null,
+              at: new Date().toISOString(),
+            };
+          }
+        } else {
+          failedCount++;
+          cp.results[q.aptSeq] = {
+            status: fwdClass.status,
+            reverseVerified: false,
+            lat: null,
+            lng: null,
+            at: new Date().toISOString(),
+          };
+        }
+      } catch (err: any) {
+        const msg = err?.message || String(err);
+        if (msg.includes('HTTP_429')) {
+          stoppedReason = `HTTP_429_QUOTA_STOP`;
+          break;
+        }
+        consecutiveApiErrors++;
+        failedCount++;
+        cp.results[q.aptSeq] = {
+          status: `ERROR:${msg}`,
+          reverseVerified: false,
+          lat: null,
+          lng: null,
+          at: new Date().toISOString(),
+        };
+      }
+
+      if (attempted % 25 === 0) {
+        writeJson(cpPath, cp);
+        console.log(`[apply-coords] attempted=${attempted} verified=${verifiedCount} failed=${failedCount} updated=${updatedCount} calls=${cp.totalCallsUsed}/${maxCallsBudget}`);
+      }
+    }
+
+    writeJson(cpPath, cp);
+    writeJson(path.join(MANIFESTS_DIR, `${runId}.json`), {
+      runId,
+      mode: 'APPLY_COORDS',
+      attempted,
+      verifiedCount,
+      failedCount,
+      updatedCount,
+      updateFailedCount,
+      runCallsUsed,
+      totalCallsUsed: cp.totalCallsUsed,
+      stoppedReason,
+      updatedManifest,
+    });
+
+    console.log(
+      JSON.stringify(
+        {
+          runId,
+          mode: 'APPLY_COORDS',
+          attempted,
+          verifiedCount,
+          failedCount,
+          updatedCount,
+          updateFailedCount,
+          runCallsUsed,
+          totalCallsUsed: cp.totalCallsUsed,
+          stoppedReason,
+        },
+        null,
+        2
+      )
+    );
+    await prisma.$disconnect();
+    return;
   }
 
   const runId = `g3-enrich-dryrun-${Date.now()}-${randomBytes(2).toString('hex')}`;
