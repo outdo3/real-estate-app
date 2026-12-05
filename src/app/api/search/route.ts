@@ -150,16 +150,18 @@ export async function GET(request: Request) {
   }
 
   const aptSeqs = topApartments.map(a => a.aptSeq).filter(Boolean) as string[];
-  const locations = await prisma.apartmentLocationFeature.findMany({
-    where: {
-      aptSeq: { in: aptSeqs }
-    },
-    select: {
-      aptSeq: true,
-      latitude: true,
-      longitude: true
-    }
-  });
+  const locations = aptSeqs.length > 0
+    ? await prisma.apartmentLocationFeature.findMany({
+        where: {
+          aptSeq: { in: aptSeqs }
+        },
+        select: {
+          aptSeq: true,
+          latitude: true,
+          longitude: true
+        }
+      }).catch(() => [])
+    : [];
 
   const locationMap = new Map(locations.map(l => [l.aptSeq, l]));
 
