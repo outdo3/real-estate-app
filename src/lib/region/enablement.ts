@@ -202,12 +202,31 @@ export const GYEONGGI_8_OPEN = resolveGyeonggi8Open(GYEONGGI_BETA_ENABLED, GYEON
 // G2 데이터 적재·검증이 끝난 지역만 Preview 환경변수(`NEXT_PUBLIC_GYEONGGI_EXPANSION_PREVIEW=true` 및
 // `NEXT_PUBLIC_GYEONGGI_EXPANSION_LAWDCDS=41135,...`)로 선택적으로 열 수 있다. Production 빌드에서는 항상 닫힘.
 
-/** 설정 기반 경기 확장 allowlist 해석(순수). Preview 환경 + 명시 플래그 + 유효한 경기 MOLIT leaf만 통과. */
+/** Wave 1 9개 지역 Production 공개 스위치. **false = Production 비공개(현재).** 사용자 최종 승인 뒤에만 true로 전환 후 재배포. */
+export const GYEONGGI_WAVE1_PUBLIC_ENABLED = false;
+
+export const GYEONGGI_WAVE1_LAWDCDS = [
+  '41135', // 성남시 분당구
+  '41171', // 안양시 만안구
+  '41173', // 안양시 동안구
+  '41285', // 고양시 일산동구
+  '41287', // 고양시 일산서구
+  '41290', // 과천시
+  '41450', // 하남시
+  '41463', // 용인시 기흥구
+  '41465', // 용인시 수지구
+] as const;
+
+/** 설정 기반 경기 확장 allowlist 해석(순수). Preview 환경 + 명시 플래그 + 유효한 경기 MOLIT leaf, 또는 Production 단일 스위치 통과. */
 export function resolveGyeonggiExpansionLawdCds(
   vercelEnv: string | undefined,
   previewFlag: string | undefined,
-  rawLawdCds: string | undefined
+  rawLawdCds: string | undefined,
+  productionWave1Enabled = false
 ): readonly string[] {
+  if (productionWave1Enabled && vercelEnv === 'production') {
+    return [...GYEONGGI_WAVE1_LAWDCDS];
+  }
   if (vercelEnv !== 'preview' || previewFlag !== 'true' || !rawLawdCds) return [];
   const gyeonggi8Set = new Set<string>(GYEONGGI_BETA_LAWDCDS);
   const validLeafSet = new Set<string>(
@@ -221,11 +240,12 @@ export function resolveGyeonggiExpansionLawdCds(
   return [...out].sort();
 }
 
-/** 현재 빌드에서 추가로 열린 경기 확장 시군구 목록. Production·로컬·테스트 기본값은 항상 빈 배열. */
+/** 현재 빌드에서 추가로 열린 경기 확장 시군구 목록. Production(스위치 OFF)·로컬·테스트 기본값은 항상 빈 배열. */
 export const GYEONGGI_EXPANSION_LAWDCDS: readonly string[] = resolveGyeonggiExpansionLawdCds(
   process.env.NEXT_PUBLIC_VERCEL_ENV,
   process.env.NEXT_PUBLIC_GYEONGGI_EXPANSION_PREVIEW,
-  process.env.NEXT_PUBLIC_GYEONGGI_EXPANSION_LAWDCDS
+  process.env.NEXT_PUBLIC_GYEONGGI_EXPANSION_LAWDCDS,
+  GYEONGGI_WAVE1_PUBLIC_ENABLED
 );
 
 // ── SEOUL_25_PUBLIC_BETA_PREP_V1 — 서울 나머지 17구(**Preview 전용, 기본 닫힘**) ─────────────────────
