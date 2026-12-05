@@ -196,6 +196,38 @@ export function resolveGyeonggi8Open(productionEnabled: boolean, previewEnabled:
 /** 이 빌드에서 경기 8구가 열렸는가. 현재 Production = false(스위치 꺼짐 · Preview env 없음). */
 export const GYEONGGI_8_OPEN = resolveGyeonggi8Open(GYEONGGI_BETA_ENABLED, GYEONGGI_8_BETA_PREVIEW_ENABLED);
 
+// ── GYEONGGI_EXPANSION_G1 — 경기 나머지 34개 시군구 설정 기반 opt-in (기본 닫힘) ────────────────────────
+//
+// 기존 경기 8구(GYEONGGI_BETA_LAWDCDS)는 유지하고, 나머지 경기 34개 MOLIT leaf 시군구는 기본 OFF다.
+// G2 데이터 적재·검증이 끝난 지역만 Preview 환경변수(`NEXT_PUBLIC_GYEONGGI_EXPANSION_PREVIEW=true` 및
+// `NEXT_PUBLIC_GYEONGGI_EXPANSION_LAWDCDS=41135,...`)로 선택적으로 열 수 있다. Production 빌드에서는 항상 닫힘.
+
+/** 설정 기반 경기 확장 allowlist 해석(순수). Preview 환경 + 명시 플래그 + 유효한 경기 MOLIT leaf만 통과. */
+export function resolveGyeonggiExpansionLawdCds(
+  vercelEnv: string | undefined,
+  previewFlag: string | undefined,
+  rawLawdCds: string | undefined
+): readonly string[] {
+  if (vercelEnv !== 'preview' || previewFlag !== 'true' || !rawLawdCds) return [];
+  const gyeonggi8Set = new Set<string>(GYEONGGI_BETA_LAWDCDS);
+  const validLeafSet = new Set<string>(
+    REGION_NODES.filter((n) => n.sidoCode === '41' && n.isMolitLeaf && !gyeonggi8Set.has(n.lawdCd)).map((n) => n.lawdCd)
+  );
+  const out = new Set<string>();
+  for (const part of rawLawdCds.split(',')) {
+    const code = part.trim();
+    if (validLeafSet.has(code)) out.add(code);
+  }
+  return [...out].sort();
+}
+
+/** 현재 빌드에서 추가로 열린 경기 확장 시군구 목록. Production·로컬·테스트 기본값은 항상 빈 배열. */
+export const GYEONGGI_EXPANSION_LAWDCDS: readonly string[] = resolveGyeonggiExpansionLawdCds(
+  process.env.NEXT_PUBLIC_VERCEL_ENV,
+  process.env.NEXT_PUBLIC_GYEONGGI_EXPANSION_PREVIEW,
+  process.env.NEXT_PUBLIC_GYEONGGI_EXPANSION_LAWDCDS
+);
+
 // ── SEOUL_25_PUBLIC_BETA_PREP_V1 — 서울 나머지 17구(**Preview 전용, 기본 닫힘**) ─────────────────────
 //
 // 서울 25구 전체 beta를 위한 준비. 17구의 Production 전체 이력 적재는 2026-09-29 완료·검증됐지만(1,180,587건, drift 0),
@@ -295,6 +327,11 @@ export function resolveGyeonggiDbOnly(gyeonggi8Open: boolean, lawdCd: string | n
   return gyeonggi8Open && !!lawdCd && (GYEONGGI_BETA_LAWDCDS as readonly string[]).includes(lawdCd);
 }
 
+/** DB 전용 판정(순수) — 경기 확장 구: 설정 기반 allowlist에 들어온 유효 경기 leaf면 live MOLIT 없이 DB만 읽는다. */
+export function resolveGyeonggiExpansionDbOnly(expansionLawdCds: readonly string[], lawdCd: string | null | undefined): boolean {
+  return !!lawdCd && expansionLawdCds.includes(lawdCd);
+}
+
 /**
  * 이 빌드에서 이 구가 "DB만 읽고 live MOLIT는 부르지 않는" 구인가: 서울 25구(열렸을 때) · 경기 8구(열렸을 때).
  * 닫힌 구와 부산은 false(부산은 검증된 DB-first + 잔여 실시간 유지).
@@ -303,16 +340,28 @@ export function isDbOnlyLawdCd(lawdCd: string | null | undefined): boolean {
   return resolveDbOnly(SEOUL_17_OPEN, lawdCd) || resolveSeoul8DbOnly(SEOUL_BETA_ENABLED, lawdCd) || resolveGyeonggiDbOnly(GYEONGGI_8_OPEN, lawdCd);
 }
 
+/** 경기 G1+ 확장 allowlist 전용 DB-only 판정. */
+export function isGyeonggiExpansionDbOnlyLawdCd(lawdCd: string | null | undefined): boolean {
+  return resolveGyeonggiExpansionDbOnly(GYEONGGI_EXPANSION_LAWDCDS, lawdCd);
+}
+
 /**
  * 시군구 단위 enablement 맵을 만든다(순수). 런타임은 실제 스위치 값으로 한 번 만들고,
  * 테스트·시뮬레이션은 스위치를 바꿔 "켜면 어떻게 되는가"를 본다(Production 설정은 바꾸지 않는다).
  * `seoul17Open`은 서울 beta가 켜져 있을 때만 의미가 있다(서울 beta가 꺼지면 25구 전부 닫힘).
  */
-export function buildLawdCdEnablementMap(flags: { seoulBeta: boolean; gyeonggiBeta: boolean; seoul17Open?: boolean }): Readonly<Record<string, RegionEnablement>> {
+export function buildLawdCdEnablementMap(flags: {
+  seoulBeta: boolean;
+  gyeonggiBeta: boolean;
+  seoul17Open?: boolean;
+  gyeonggiExpansionLawdCds?: readonly string[];
+}): Readonly<Record<string, RegionEnablement>> {
+  const expansion = flags.gyeonggiExpansionLawdCds ?? [];
   return Object.fromEntries([
     ...(flags.seoulBeta ? SEOUL_BETA_LAWDCDS.map((code) => [code, SEOUL_BETA_ENABLEMENT] as const) : []),
     ...(flags.seoulBeta && flags.seoul17Open === true ? SEOUL_17_BETA_LAWDCDS.map((code) => [code, SEOUL_17_ENABLEMENT] as const) : []),
     ...(flags.gyeonggiBeta ? GYEONGGI_BETA_LAWDCDS.map((code) => [code, GYEONGGI_BETA_ENABLEMENT] as const) : []),
+    ...expansion.map((code) => [code, GYEONGGI_BETA_ENABLEMENT] as const),
   ]);
 }
 
@@ -321,6 +370,7 @@ const ENABLEMENT_BY_LAWDCD: Readonly<Record<string, RegionEnablement>> = buildLa
   // GYEONGGI8_FINAL_PREVIEW_PREP_V1 — Production 스위치 **또는** Preview 전용 스위치(Production 빌드에서는 항상 false).
   gyeonggiBeta: GYEONGGI_8_OPEN,
   seoul17Open: SEOUL_17_OPEN,
+  gyeonggiExpansionLawdCds: GYEONGGI_EXPANSION_LAWDCDS,
 });
 
 /**
@@ -329,7 +379,7 @@ const ENABLEMENT_BY_LAWDCD: Readonly<Record<string, RegionEnablement>> = buildLa
  */
 export function simulateRegionEnablement(
   lawdCd: string | null | undefined,
-  flags: { seoulBeta: boolean; gyeonggiBeta: boolean; seoul17Open?: boolean }
+  flags: { seoulBeta: boolean; gyeonggiBeta: boolean; seoul17Open?: boolean; gyeonggiExpansionLawdCds?: readonly string[] }
 ): RegionEnablement {
   const node = getRegionByLawdCd(lawdCd);
   if (!node) return NOT_ENABLED;

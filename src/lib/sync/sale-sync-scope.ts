@@ -57,10 +57,21 @@ export const GYEONGGI_SALE_SYNC_LAWDCDS = [
  * review 32/32 source-bound(승인 중복 2행은 11590 소유). 이 목록은 **동기화 범위**일 뿐 공개 범위가 아니다
  * (17구 Production 공개는 enablement에서 따로 — 현재 닫힘). 11680 강남 포함(이제 전체 이력).
  */
+import { GYEONGGI_EXPANSION_WAVES } from '../region/gyeonggi-g1-readiness';
+
 export const SEOUL_SALE_SYNC_LAWDCDS_B = ['11200', '11260', '11290', '11305', '11320', '11350', '11380', '11470', '11500'] as const;
 export const SEOUL_SALE_SYNC_LAWDCDS_C = ['11530', '11560', '11590', '11620', '11650', '11680', '11710', '11740'] as const;
 
-export type SaleSyncScope = 'busan' | 'seoul' | 'seoul-b' | 'seoul-c' | 'gyeonggi';
+export type SaleSyncScope =
+  | 'busan'
+  | 'seoul'
+  | 'seoul-b'
+  | 'seoul-c'
+  | 'gyeonggi'
+  | 'gyeonggi-wave1'
+  | 'gyeonggi-wave2'
+  | 'gyeonggi-wave3'
+  | 'gyeonggi-wave4';
 
 export type ResolvedSaleSyncScope =
   | { ok: true; scope: SaleSyncScope; lawdCds: string[] | undefined }
@@ -73,5 +84,9 @@ export function resolveSaleSyncScope(raw: string | null): ResolvedSaleSyncScope 
   if (raw === 'seoul-b') return { ok: true, scope: 'seoul-b', lawdCds: [...SEOUL_SALE_SYNC_LAWDCDS_B] };
   if (raw === 'seoul-c') return { ok: true, scope: 'seoul-c', lawdCds: [...SEOUL_SALE_SYNC_LAWDCDS_C] };
   if (raw === 'gyeonggi') return { ok: true, scope: 'gyeonggi', lawdCds: [...GYEONGGI_SALE_SYNC_LAWDCDS] };
+  if (raw === 'gyeonggi-wave1') return { ok: true, scope: 'gyeonggi-wave1', lawdCds: [...GYEONGGI_EXPANSION_WAVES.wave1] };
+  if (raw === 'gyeonggi-wave2') return { ok: true, scope: 'gyeonggi-wave2', lawdCds: [...GYEONGGI_EXPANSION_WAVES.wave2] };
+  if (raw === 'gyeonggi-wave3') return { ok: true, scope: 'gyeonggi-wave3', lawdCds: [...GYEONGGI_EXPANSION_WAVES.wave3] };
+  if (raw === 'gyeonggi-wave4') return { ok: true, scope: 'gyeonggi-wave4', lawdCds: [...GYEONGGI_EXPANSION_WAVES.wave4] };
   return { ok: false, error: 'invalid scope' };
 }

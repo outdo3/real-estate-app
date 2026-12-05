@@ -14,6 +14,7 @@
 //   그 밖          → 거부(400 invalid scope)
 
 import { BUSAN_LAWDCD_16 } from '../rent-verified-range';
+import { GYEONGGI_EXPANSION_WAVES, GYEONGGI_PUBLIC_8_LAWDCDS } from '../region/gyeonggi-g1-readiness';
 
 /** 서울 전월세 수집 1차 배치 8구. */
 export const SEOUL_RENT_SYNC_LAWDCDS_A = [
@@ -59,7 +60,18 @@ export const SEOUL_RENT_ALL_25_LAWDCDS = [
   ...SEOUL_RENT_SYNC_LAWDCDS_C,
 ] as const;
 
-export type RentSyncScope = 'busan' | 'seoul' | 'seoul-a' | 'seoul-b' | 'seoul-c' | 'seoul-all';
+export type RentSyncScope =
+  | 'busan'
+  | 'seoul'
+  | 'seoul-a'
+  | 'seoul-b'
+  | 'seoul-c'
+  | 'seoul-all'
+  | 'gyeonggi'
+  | 'gyeonggi-wave1'
+  | 'gyeonggi-wave2'
+  | 'gyeonggi-wave3'
+  | 'gyeonggi-wave4';
 
 export type ResolvedRentSyncScope =
   | { ok: true; scope: RentSyncScope; lawdCds: string[] | undefined }
@@ -75,5 +87,10 @@ export function resolveRentSyncScope(raw: string | null): ResolvedRentSyncScope 
   if (raw === 'seoul-b') return { ok: true, scope: 'seoul-b', lawdCds: [...SEOUL_RENT_SYNC_LAWDCDS_B] };
   if (raw === 'seoul-c') return { ok: true, scope: 'seoul-c', lawdCds: [...SEOUL_RENT_SYNC_LAWDCDS_C] };
   if (raw === 'seoul-all') return { ok: true, scope: 'seoul-all', lawdCds: [...SEOUL_RENT_ALL_25_LAWDCDS] };
+  if (raw === 'gyeonggi') return { ok: true, scope: 'gyeonggi', lawdCds: [...GYEONGGI_PUBLIC_8_LAWDCDS] };
+  if (raw === 'gyeonggi-wave1') return { ok: true, scope: 'gyeonggi-wave1', lawdCds: [...GYEONGGI_EXPANSION_WAVES.wave1] };
+  if (raw === 'gyeonggi-wave2') return { ok: true, scope: 'gyeonggi-wave2', lawdCds: [...GYEONGGI_EXPANSION_WAVES.wave2] };
+  if (raw === 'gyeonggi-wave3') return { ok: true, scope: 'gyeonggi-wave3', lawdCds: [...GYEONGGI_EXPANSION_WAVES.wave3] };
+  if (raw === 'gyeonggi-wave4') return { ok: true, scope: 'gyeonggi-wave4', lawdCds: [...GYEONGGI_EXPANSION_WAVES.wave4] };
   return { ok: false, error: 'invalid rent sync scope' };
 }
