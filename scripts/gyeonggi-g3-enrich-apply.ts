@@ -27,13 +27,64 @@ import {
   GYEONGGI_EXISTING_8_DISTRICTS,
   GYEONGGI_WAVE1_DISTRICTS,
 } from '../src/lib/sync/gyeonggi-g2-plan';
+import { getRegionByLawdCd } from '../src/lib/region/registry';
 import {
   buildG3GeocodingPlan,
   planRentMasterEnrichment,
   type G3UnlinkedRentComplexSummary,
 } from '../src/lib/sync/gyeonggi-g3-enrichment';
-import { realReverseGeocode, realSearchAddress } from './seed-seoul-apartment-master';
-import { classifyForward, ggVerifyReverseLot } from './national-backfill/gyeonggi-master-seed-logic';
+import { classifyForward, ggVerifyReverseLot, gyeonggiSigungu } from './national-backfill/gyeonggi-master-seed-logic';
+
+function getKakaoRestKey(): string {
+  const k = (process.env.KAKAO_REST_API_KEY || process.env.KAKAO_CLIENT_ID || '').trim();
+  if (!k) {
+    throw new Error('KAKAO_REST_API_KEY_MISSING: KAKAO_REST_API_KEY 또는 KAKAO_CLIENT_ID가 필요합니다 (JS 키 사용 금지).');
+  }
+  return k;
+}
+
+async function safeKakaoSearchAddress(query: string, restKey: string) {
+  const res = await fetch(
+    `https://dapi.kakao.com/v2/local/search/address.json?query=${encodeURIComponent(query)}&size=10`,
+    { headers: { Authorization: `KakaoAK ${restKey}` }, signal: AbortSignal.timeout(10000) }
+  );
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`KAKAO_INVALID_JSON:HTTP_${res.status}`);
+  }
+  if (!res.ok || !Array.isArray(json?.documents)) {
+    throw new Error(`KAKAO_HTTP_${res.status}:${json?.msg || json?.errorType || 'NO_DOCUMENTS_ARRAY'}`);
+  }
+  return {
+    status: res.status,
+    rateRemain: res.headers.get('x-ratelimit-remaining'),
+    documents: json.documents,
+  };
+}
+
+async function safeKakaoReverseGeocode(lat: number, lng: number, restKey: string) {
+  const res = await fetch(
+    `https://dapi.kakao.com/v2/local/geo/coord2address.json?x=${lng}&y=${lat}`,
+    { headers: { Authorization: `KakaoAK ${restKey}` }, signal: AbortSignal.timeout(10000) }
+  );
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`KAKAO_REV_INVALID_JSON:HTTP_${res.status}`);
+  }
+  if (!res.ok || !Array.isArray(json?.documents)) {
+    throw new Error(`KAKAO_REV_HTTP_${res.status}:${json?.msg || json?.errorType || 'NO_DOCUMENTS_ARRAY'}`);
+  }
+  return {
+    status: res.status,
+    documents: json.documents,
+  };
+}
 
 const STATE_DIR = path.resolve(__dirname, '../tmp/gyeonggi-g3-enrich');
 const MANIFESTS_DIR = path.join(STATE_DIR, 'manifests');
@@ -160,6 +211,7 @@ async function run() {
   }> = [];
 
   if (sampleCount > 0) {
+    const restKey = getKakaoRestKey();
     const slice = coordPlan.queries.slice(0, Math.min(sampleCount, 10));
     for (const q of slice) {
       const m = wave1Masters.find((x) => x.aptSeq === q.aptSeq)!;
@@ -170,15 +222,21 @@ async function run() {
       let lng: number | null = null;
 
       try {
-        const fwd = await realSearchAddress(q.addressQuery);
+        const fullSigungu = gyeonggiSigungu(m.sggCd ?? '') ?? getRegionByLawdCd(m.sggCd ?? '')?.name ?? '';
+        const lotTarget = {
+          sigungu: fullSigungu,
+          dong: m.umdName ?? '',
+          jibun: m.jibun ?? '',
+        };
+        const fwd = await safeKakaoSearchAddress(q.addressQuery, restKey);
         callsUsed++;
-        const fwdClass = classifyForward(fwd as any, m.umdName ?? '', m.jibun ?? '');
-        forwardStatus = fwdClass.kind;
-        if (fwdClass.kind === 'MATCH') {
-          const rev = await realReverseGeocode(fwdClass.lat, fwdClass.lng);
+        const fwdClass = classifyForward(fwd.documents as any, lotTarget);
+        forwardStatus = fwdClass.status;
+        if (fwdClass.status === 'EXACT' && fwdClass.lat != null && fwdClass.lng != null) {
+          const rev = await safeKakaoReverseGeocode(fwdClass.lat, fwdClass.lng, restKey);
           callsUsed++;
-          const revOk = ggVerifyReverseLot(rev as any, m.umdName ?? '', m.jibun ?? '');
-          reverseVerified = revOk.kind === 'MATCH';
+          const revOk = ggVerifyReverseLot(rev.documents[0] ?? null, lotTarget);
+          reverseVerified = revOk === 'VERIFIED';
           if (reverseVerified) {
             lat = fwdClass.lat;
             lng = fwdClass.lng;
