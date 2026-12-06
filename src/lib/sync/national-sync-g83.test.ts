@@ -56,7 +56,7 @@ test('G8.3 23개 Cron 커버리지 + 페이지네이션·재시도 HTTP 단위 �
     process.env.DATA_GO_KR_API_KEY = process.env.DATA_GO_KR_API_KEY || 'test-key';
     const res = await fetchSaleRegionMonth('41500', '202611');
     assert.equal(res.status, 'PARTIAL');
-    assert.equal(httpCalls, 3); // page1 실패(1) + page1 재시도(2) + page2(3)
+    assert.equal(httpCalls, 3); // page1 실패(1) + page1 재시도(1) + page2(1) = 총 3회 HTTP 호출
   } finally {
     globalThis.fetch = origFetch;
     saleQuotaObserved.remaining = null;
@@ -190,6 +190,28 @@ test(
           nowMs: day2 + 2000,
         });
       }
+
+      // 6. OBSERVE 모드에서 기존 row가 없는 날에도 kstDate upsert 및 소비량/헤더 기록 확인
+      const day3 = day2 + 24 * 60 * 60 * 1000;
+      const observeBridge = new MolitCentralQuotaBridge(
+        new PrismaMolitQuotaStore(pg2, 10_000, 2_000),
+        () => 'OBSERVE'
+      );
+      const obsBefore = await observeBridge.beforeHttpRequest({ priority: 'CRON', nowMs: day3 });
+      assert.equal(obsBefore.proceed, true);
+      if (obsBefore.proceed) {
+        await observeBridge.afterHttpResponse({
+          mode: obsBefore.mode,
+          token: obsBefore.token,
+          status: 200,
+          rateLimitRemaining: '9876',
+          nowMs: day3,
+        });
+      }
+      const day3Row = await pg2.dailyMolitQuotaLedger.findUnique({ where: { kstDate: '2026-12-09' } });
+      assert.equal(day3Row?.consumedCalls, 1);
+      assert.equal(day3Row?.reservedCalls, 0);
+      assert.equal(day3Row?.providerReportedRemaining, 9876);
     } finally {
       await pg1.dailyMolitQuotaLedger.deleteMany({});
       await pg1.$disconnect();

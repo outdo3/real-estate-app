@@ -266,6 +266,14 @@ export class PrismaMolitQuotaStore {
   }): Promise<void> {
     const calls = Math.max(1, Math.floor(params.calls));
     await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(
+        `INSERT INTO "daily_molit_quota_ledgers" ("kst_date", "daily_limit", "cron_reserve", "updated_at")
+         VALUES ($1, $2, $3, NOW())
+         ON CONFLICT ("kst_date") DO NOTHING`,
+        params.kstDate,
+        this.dailyLimit,
+        this.cronReserve
+      );
       const ledger = await tx.dailyMolitQuotaLedger.findUnique({ where: { kstDate: params.kstDate } });
       if (!ledger) return;
       const releaseReserved = Math.min(ledger.reservedCalls, calls);
