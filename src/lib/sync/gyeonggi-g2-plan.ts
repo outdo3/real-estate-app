@@ -16,6 +16,7 @@ import { getRegionByLawdCd } from '../region/registry';
 export const GYEONGGI_WAVE1_DISTRICTS = [...GYEONGGI_EXPANSION_WAVES.wave1] as const;
 export const GYEONGGI_WAVE2_DISTRICTS = [...GYEONGGI_EXPANSION_WAVES.wave2] as const;
 export const GYEONGGI_WAVE2_BH_DISTRICTS = [...GYEONGGI_EXPANSION_WAVES.wave2BucheonHwaseong] as const;
+export const GYEONGGI_WAVE3_DISTRICTS = [...GYEONGGI_EXPANSION_WAVES.wave3] as const;
 export const GYEONGGI_EXISTING_8_DISTRICTS = [...GYEONGGI_PUBLIC_8_LAWDCDS] as const;
 
 export type G2StageId = 'MASTER_SEED' | 'SALE_BACKFILL' | 'RENT_BACKFILL' | 'GYEONGGI8_RENT_SUPPLEMENT';
@@ -303,39 +304,46 @@ export function buildGyeonggiG2Wave1Plan(options?: {
 /**
  * 경기도 Wave 2 (9개구) 실행 계획을 산출한다. (기존 G2 계획 함수와 동일 엔진 재사용)
  */
-export function buildGyeonggiG5Wave2Plan(options?: {
-  asOfYm?: string;
-  saleFromYm?: string;
-  rentMonths?: number;
-  usableDailyCalls?: number;
-}): G2ExecutionPlan {
+function buildWavePlanForDistricts(
+  districts: string[],
+  labelPrefix: string,
+  saleAvgRows: number,
+  saleAvgCalls: number,
+  rentAvgRows: number,
+  rentAvgCalls: number,
+  options?: {
+    asOfYm?: string;
+    saleFromYm?: string;
+    rentMonths?: number;
+    usableDailyCalls?: number;
+  }
+): G2ExecutionPlan {
   const asOfYm = options?.asOfYm ?? '202612';
   const saleFromYm = options?.saleFromYm ?? '200601';
   const rentMonths = options?.rentMonths ?? 24;
   const rentFromYm = shiftYm(asOfYm, -(rentMonths - 1));
   const usableDailyCalls = options?.usableDailyCalls ?? DEFAULT_G2_STOP_CONDITIONS.usableDailyCalls;
-  const wave2 = [...GYEONGGI_WAVE2_DISTRICTS];
 
   const stages: G2StageEstimate[] = [
     buildStageEstimate({
       stageId: 'SALE_BACKFILL',
-      label: 'Wave 2 9개구 매매 실거래 전체 백필 + Create-Only 마스터 동시 시딩 (2006-01 ~ 기준월)',
-      lawdCds: wave2,
+      label: `${labelPrefix} ${districts.length}개 지역 매매 실거래 전체 백필 + Create-Only 마스터 동시 시딩 (2006-01 ~ 기준월)`,
+      lawdCds: districts,
       fromYm: saleFromYm,
       toYm: asOfYm,
-      avgRowsPerCell: 230,
-      avgCallsPerCell: 1.08,
+      avgRowsPerCell: saleAvgRows,
+      avgCallsPerCell: saleAvgCalls,
       bytesPerRow: 380,
       usableDailyCalls,
     }),
     buildStageEstimate({
       stageId: 'RENT_BACKFILL',
-      label: 'Wave 2 9개구 전월세 실거래 백필 (최근 24개월)',
-      lawdCds: wave2,
+      label: `${labelPrefix} ${districts.length}개 지역 전월세 실거래 백필 (최근 24개월)`,
+      lawdCds: districts,
       fromYm: rentFromYm,
       toYm: asOfYm,
-      avgRowsPerCell: 600,
-      avgCallsPerCell: 1.28,
+      avgRowsPerCell: rentAvgRows,
+      avgCallsPerCell: rentAvgCalls,
       bytesPerRow: 400,
       usableDailyCalls,
     }),
@@ -352,7 +360,7 @@ export function buildGyeonggiG5Wave2Plan(options?: {
   return {
     planVersion: 'GYEONGGI_EXPANSION_G2_V1',
     asOfYm,
-    wave1Districts: wave2.map((lawdCd) => {
+    wave1Districts: districts.map((lawdCd) => {
       const node = getRegionByLawdCd(lawdCd);
       return {
         lawdCd,
@@ -370,6 +378,25 @@ export function buildGyeonggiG5Wave2Plan(options?: {
     qualityGuard: DEFAULT_G2_QUALITY_GUARD,
     rollbackContract: DEFAULT_G2_ROLLBACK_CONTRACT,
   };
+}
+
+export function buildGyeonggiG5Wave2Plan(options?: {
+  asOfYm?: string;
+  saleFromYm?: string;
+  rentMonths?: number;
+  usableDailyCalls?: number;
+}): G2ExecutionPlan {
+  return buildWavePlanForDistricts([...GYEONGGI_WAVE2_DISTRICTS], 'Wave 2', 230, 1.08, 600, 1.28, options);
+}
+
+/** G6 Wave 3 8개 지역 실행 계획(매매 전체 + 전월세 24개월, 15% 여유 포함 상한 2,800회). */
+export function buildGyeonggiG6Wave3Plan(options?: {
+  asOfYm?: string;
+  saleFromYm?: string;
+  rentMonths?: number;
+  usableDailyCalls?: number;
+}): G2ExecutionPlan {
+  return buildWavePlanForDistricts([...GYEONGGI_WAVE3_DISTRICTS], 'Wave 3', 397, 1.09, 540, 1.20, options);
 }
 
 /**
@@ -395,7 +422,12 @@ export function validateSurgicalRollbackManifest(manifest: {
   if (!manifest.runId || manifest.runId.trim().length < 6) {
     return { ok: false, reason: 'INVALID_RUN_ID' };
   }
-  const expansionSet = new Set<string>([...GYEONGGI_WAVE1_DISTRICTS, ...GYEONGGI_WAVE2_DISTRICTS, ...GYEONGGI_WAVE2_BH_DISTRICTS]);
+  const expansionSet = new Set<string>([
+    ...GYEONGGI_WAVE1_DISTRICTS,
+    ...GYEONGGI_WAVE2_DISTRICTS,
+    ...GYEONGGI_WAVE2_BH_DISTRICTS,
+    ...GYEONGGI_WAVE3_DISTRICTS,
+  ]);
   if (!expansionSet.has(manifest.lawdCd)) {
     return { ok: false, reason: `PROTECTED_OR_OUT_OF_WAVE1_DISTRICT:${manifest.lawdCd}` };
   }

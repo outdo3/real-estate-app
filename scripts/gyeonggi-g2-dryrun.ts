@@ -12,9 +12,11 @@
 import {
   buildGyeonggiG2Wave1Plan,
   buildGyeonggiG5Wave2Plan,
+  buildGyeonggiG6Wave3Plan,
   GYEONGGI_WAVE1_DISTRICTS,
   GYEONGGI_WAVE2_DISTRICTS,
   GYEONGGI_WAVE2_BH_DISTRICTS,
+  GYEONGGI_WAVE3_DISTRICTS,
   validateSurgicalRollbackManifest,
 } from '../src/lib/sync/gyeonggi-g2-plan';
 import { resolveSaleSyncScope } from '../src/lib/sync/sale-sync-scope';
@@ -45,40 +47,69 @@ export function runGyeonggiG2DryRun(
   env: Record<string, string | undefined> = process.env
 ): DryRunReport {
   const waveArg = argv.find((a) => a.startsWith('--wave='))?.split('=')[1];
-  const wave = waveArg === 'wave2-bh' ? 'wave2-bh' : waveArg === 'wave2' ? 'wave2' : 'wave1';
+  const wave =
+    waveArg === 'wave3'
+      ? 'wave3'
+      : waveArg === 'wave2-bh'
+        ? 'wave2-bh'
+        : waveArg === 'wave2'
+          ? 'wave2'
+          : 'wave1';
   const targetDistricts =
-    wave === 'wave2-bh'
-      ? GYEONGGI_WAVE2_BH_DISTRICTS
-      : wave === 'wave2'
-        ? GYEONGGI_WAVE2_DISTRICTS
-        : GYEONGGI_WAVE1_DISTRICTS;
-  const scopeName = wave === 'wave2-bh' ? 'gyeonggi-wave2-bh' : wave === 'wave2' ? 'gyeonggi-wave2' : 'gyeonggi-wave1';
+    wave === 'wave3'
+      ? GYEONGGI_WAVE3_DISTRICTS
+      : wave === 'wave2-bh'
+        ? GYEONGGI_WAVE2_BH_DISTRICTS
+        : wave === 'wave2'
+          ? GYEONGGI_WAVE2_DISTRICTS
+          : GYEONGGI_WAVE1_DISTRICTS;
+  const scopeName =
+    wave === 'wave3'
+      ? 'gyeonggi-wave3'
+      : wave === 'wave2-bh'
+        ? 'gyeonggi-wave2-bh'
+        : wave === 'wave2'
+          ? 'gyeonggi-wave2'
+          : 'gyeonggi-wave1';
 
   const wantsApply = argv.includes('--apply');
-  const approvedFlag = wave === 'wave2' ? env.G5_WAVE2_APPLY_APPROVED === '1' : env.G2_WAVE1_APPLY_APPROVED === '1';
+  const approvedFlag =
+    wave === 'wave3'
+      ? env.G6_WAVE3_APPLY_APPROVED === '1'
+      : wave === 'wave2'
+        ? env.G5_WAVE2_APPLY_APPROVED === '1'
+        : env.G2_WAVE1_APPLY_APPROVED === '1';
   if (wantsApply && (env.ALLOW_PROD_DB_WRITE !== '1' || !approvedFlag)) {
+    const flagName =
+      wave === 'wave3'
+        ? 'G6_WAVE3_APPLY_APPROVED=1'
+        : wave === 'wave2'
+          ? 'G5_WAVE2_APPLY_APPROVED=1'
+          : 'G2_WAVE1_APPLY_APPROVED=1';
     throw new Error(
-      `BLOCKED_FOR_APPLY: 운영 DB 쓰기는 사용자 승인(${wave === 'wave2' ? 'G5_WAVE2_APPLY_APPROVED=1' : 'G2_WAVE1_APPLY_APPROVED=1'}) 및 ALLOW_PROD_DB_WRITE=1 없이는 실행할 수 없습니다.`
+      `BLOCKED_FOR_APPLY: 운영 DB 쓰기는 사용자 승인(${flagName}) 및 ALLOW_PROD_DB_WRITE=1 없이는 실행할 수 없습니다.`
     );
   }
 
   const saleScope = resolveSaleSyncScope(scopeName);
   const rentScope = resolveRentSyncScope(scopeName);
   const plan =
-    wave === 'wave2' || wave === 'wave2-bh'
-      ? (() => {
-          const p = buildGyeonggiG5Wave2Plan({ asOfYm: '202612', saleFromYm: '200601', rentMonths: 24 });
-          if (wave === 'wave2-bh') {
-            for (const s of p.stages) s.lawdCds = [...GYEONGGI_WAVE2_BH_DISTRICTS];
-          }
-          return p;
-        })()
-      : buildGyeonggiG2Wave1Plan({
-          asOfYm: '202612',
-          saleFromYm: '200601',
-          rentMonths: 24,
-          includeExisting8RentSupplement: true,
-        });
+    wave === 'wave3'
+      ? buildGyeonggiG6Wave3Plan({ asOfYm: '202612', saleFromYm: '200601', rentMonths: 24 })
+      : wave === 'wave2' || wave === 'wave2-bh'
+        ? (() => {
+            const p = buildGyeonggiG5Wave2Plan({ asOfYm: '202612', saleFromYm: '200601', rentMonths: 24 });
+            if (wave === 'wave2-bh') {
+              for (const s of p.stages) s.lawdCds = [...GYEONGGI_WAVE2_BH_DISTRICTS];
+            }
+            return p;
+          })()
+        : buildGyeonggiG2Wave1Plan({
+            asOfYm: '202612',
+            saleFromYm: '200601',
+            rentMonths: 24,
+            includeExisting8RentSupplement: true,
+          });
 
   const rollbackSelfTest = validateSurgicalRollbackManifest({
     runId: `g2-${wave}-dryrun-check-001`,
