@@ -14,6 +14,11 @@ import {
   GYEONGGI_WAVE1_PUBLIC_ENABLED,
   GYEONGGI_WAVE2_PUBLIC_ENABLED,
   GYEONGGI_WAVE3_PUBLIC_ENABLED,
+  GYEONGGI_WAVE4_PUBLIC_ENABLED,
+  GYEONGGI_WAVE4_LAWDCDS,
+  buildLawdCdEnablementMap,
+  GYEONGGI_8_OPEN,
+  SEOUL_17_OPEN,
   resolveGyeonggiExpansionLawdCds,
 } from '../region/enablement';
 import { runGyeonggiG2DryRun } from '../../../scripts/gyeonggi-g2-dryrun';
@@ -57,6 +62,27 @@ test('G7 Wave 4(8개 지역)는 Production과 기본 Preview에서 비공개(OFF
   for (const code of GYEONGGI_WAVE4_DISTRICTS) {
     assert.equal(prodList.includes(code), false, `${code} must stay OFF in Production`);
     assert.equal(previewDefaultList.includes(code), false, `${code} must stay OFF in default Preview`);
+  }
+
+  assert.equal(GYEONGGI_WAVE4_PUBLIC_ENABLED, false);
+  const previewOnList = resolveGyeonggiExpansionLawdCds('preview', 'true', GYEONGGI_WAVE4_LAWDCDS.join(','));
+  const previewMap = buildLawdCdEnablementMap({
+    seoulBeta: true,
+    gyeonggiBeta: GYEONGGI_8_OPEN,
+    seoul17Open: SEOUL_17_OPEN,
+    gyeonggiExpansionLawdCds: previewOnList,
+  });
+  for (const code of GYEONGGI_WAVE4_LAWDCDS) {
+    assert.equal(previewOnList.includes(code), true);
+    assert.equal(previewMap[code].app, true);
+    assert.equal(previewMap[code].search, true);
+    assert.equal(previewMap[code].map, true);
+    assert.equal(previewMap[code].detail, true);
+    assert.equal(previewMap[code].stats, false);
+    assert.equal(previewMap[code].report, false);
+    assert.equal(previewMap[code].supply, false);
+    assert.equal(previewMap[code].sitemap, false);
+    assert.equal(previewMap[code].seoIndex, false);
   }
 });
 

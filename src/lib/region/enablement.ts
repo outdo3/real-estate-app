@@ -251,6 +251,20 @@ export const GYEONGGI_WAVE3_LAWDCDS = [
   '41630', // 양주시
 ] as const;
 
+/** Wave 4 마지막 8개 수집 단위 Production 공개 스위치(G7-PRELIVE에서는 반드시 false 유지). */
+export const GYEONGGI_WAVE4_PUBLIC_ENABLED = false;
+
+export const GYEONGGI_WAVE4_LAWDCDS = [
+  '41250', // 동두천시
+  '41500', // 이천시
+  '41550', // 안성시
+  '41650', // 포천시
+  '41670', // 여주시
+  '41800', // 연천군
+  '41820', // 가평군
+  '41830', // 양평군
+] as const;
+
 /** 설정 기반 경기 확장 allowlist 해석(순수). Preview 환경 + 명시 플래그 + 유효한 경기 MOLIT leaf, 또는 Production 단일 스위치 통과. */
 export function resolveGyeonggiExpansionLawdCds(
   vercelEnv: string | undefined,
@@ -258,13 +272,18 @@ export function resolveGyeonggiExpansionLawdCds(
   rawLawdCds: string | undefined,
   productionWave1Enabled = false,
   productionWave2Enabled = false,
-  productionWave3Enabled = false
+  productionWave3Enabled = false,
+  productionWave4Enabled = false
 ): readonly string[] {
-  if (vercelEnv === 'production' && (productionWave1Enabled || productionWave2Enabled || productionWave3Enabled)) {
+  if (
+    vercelEnv === 'production' &&
+    (productionWave1Enabled || productionWave2Enabled || productionWave3Enabled || productionWave4Enabled)
+  ) {
     return [
       ...(productionWave1Enabled ? GYEONGGI_WAVE1_LAWDCDS : []),
       ...(productionWave2Enabled ? GYEONGGI_WAVE2_LAWDCDS : []),
       ...(productionWave3Enabled ? GYEONGGI_WAVE3_LAWDCDS : []),
+      ...(productionWave4Enabled ? GYEONGGI_WAVE4_LAWDCDS : []),
     ];
   }
   if (vercelEnv !== 'preview' || previewFlag !== 'true' || !rawLawdCds) return [];
@@ -287,7 +306,8 @@ export const GYEONGGI_EXPANSION_LAWDCDS: readonly string[] = resolveGyeonggiExpa
   process.env.NEXT_PUBLIC_GYEONGGI_EXPANSION_LAWDCDS,
   GYEONGGI_WAVE1_PUBLIC_ENABLED,
   GYEONGGI_WAVE2_PUBLIC_ENABLED,
-  GYEONGGI_WAVE3_PUBLIC_ENABLED
+  GYEONGGI_WAVE3_PUBLIC_ENABLED,
+  GYEONGGI_WAVE4_PUBLIC_ENABLED
 );
 
 // ── SEOUL_25_PUBLIC_BETA_PREP_V1 — 서울 나머지 17구(**Preview 전용, 기본 닫힘**) ─────────────────────
