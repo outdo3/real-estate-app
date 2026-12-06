@@ -217,15 +217,39 @@ export const GYEONGGI_WAVE1_LAWDCDS = [
   '41465', // 용인시 수지구
 ] as const;
 
+/** Wave 2 14개 수집 단위(기존 활성 7 + 부천 3 + 화성 4) Production 공개 스위치. G5-LIVE 사용자 최종 승인으로 true 활성화. */
+export const GYEONGGI_WAVE2_PUBLIC_ENABLED = true;
+
+export const GYEONGGI_WAVE2_LAWDCDS = [
+  '41281', // 고양시 덕양구
+  '41360', // 남양주시
+  '41390', // 시흥시
+  '41410', // 군포시
+  '41430', // 의왕시
+  '41461', // 용인시 처인구
+  '41570', // 김포시
+  '41192', // 부천시 원미구
+  '41194', // 부천시 소사구
+  '41196', // 부천시 오정구
+  '41591', // 화성시 만세구
+  '41593', // 화성시 효행구
+  '41595', // 화성시 병점구
+  '41597', // 화성시 동탄구
+] as const;
+
 /** 설정 기반 경기 확장 allowlist 해석(순수). Preview 환경 + 명시 플래그 + 유효한 경기 MOLIT leaf, 또는 Production 단일 스위치 통과. */
 export function resolveGyeonggiExpansionLawdCds(
   vercelEnv: string | undefined,
   previewFlag: string | undefined,
   rawLawdCds: string | undefined,
-  productionWave1Enabled = false
+  productionWave1Enabled = false,
+  productionWave2Enabled = false
 ): readonly string[] {
-  if (productionWave1Enabled && vercelEnv === 'production') {
-    return [...GYEONGGI_WAVE1_LAWDCDS];
+  if (vercelEnv === 'production' && (productionWave1Enabled || productionWave2Enabled)) {
+    return [
+      ...(productionWave1Enabled ? GYEONGGI_WAVE1_LAWDCDS : []),
+      ...(productionWave2Enabled ? GYEONGGI_WAVE2_LAWDCDS : []),
+    ];
   }
   if (vercelEnv !== 'preview' || previewFlag !== 'true' || !rawLawdCds) return [];
   const gyeonggi8Set = new Set<string>(GYEONGGI_BETA_LAWDCDS);
@@ -245,7 +269,8 @@ export const GYEONGGI_EXPANSION_LAWDCDS: readonly string[] = resolveGyeonggiExpa
   process.env.NEXT_PUBLIC_VERCEL_ENV,
   process.env.NEXT_PUBLIC_GYEONGGI_EXPANSION_PREVIEW,
   process.env.NEXT_PUBLIC_GYEONGGI_EXPANSION_LAWDCDS,
-  GYEONGGI_WAVE1_PUBLIC_ENABLED
+  GYEONGGI_WAVE1_PUBLIC_ENABLED,
+  GYEONGGI_WAVE2_PUBLIC_ENABLED
 );
 
 // ── SEOUL_25_PUBLIC_BETA_PREP_V1 — 서울 나머지 17구(**Preview 전용, 기본 닫힘**) ─────────────────────

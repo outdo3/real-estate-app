@@ -10,6 +10,11 @@ import {
 } from './gyeonggi-g2-plan';
 import {
   GYEONGGI_WAVE1_PUBLIC_ENABLED,
+  GYEONGGI_WAVE2_PUBLIC_ENABLED,
+  GYEONGGI_WAVE2_LAWDCDS,
+  buildLawdCdEnablementMap,
+  GYEONGGI_8_OPEN,
+  SEOUL_17_OPEN,
   resolveGyeonggiExpansionLawdCds,
 } from '../region/enablement';
 import { runGyeonggiG2DryRun } from '../../../scripts/gyeonggi-g2-dryrun';
@@ -45,19 +50,38 @@ test('G5 Wave 2 활성 7개 및 부천·화성 7개 구는 기존 경기 8구 �
   }
 });
 
-test('G5 Wave 2(7+7)는 Production과 기본 Preview에서 비공개(OFF) 상태를 유지한다', () => {
+test('G5-LIVE: Wave 2(7+7)는 Production 스위치가 켜지면 app/search/map/detail만 열리고 sitemap/seoIndex/stats는 닫힌다', () => {
+  assert.equal(GYEONGGI_WAVE2_PUBLIC_ENABLED, true);
+  assert.equal(GYEONGGI_WAVE2_LAWDCDS.length, 14);
   const prodList = resolveGyeonggiExpansionLawdCds(
     'production',
     undefined,
     undefined,
-    GYEONGGI_WAVE1_PUBLIC_ENABLED
+    GYEONGGI_WAVE1_PUBLIC_ENABLED,
+    GYEONGGI_WAVE2_PUBLIC_ENABLED
   );
-  const previewDefaultList = resolveGyeonggiExpansionLawdCds('preview', undefined, undefined, false);
+  const previewDefaultList = resolveGyeonggiExpansionLawdCds('preview', undefined, undefined, false, false);
+  const map = buildLawdCdEnablementMap({
+    seoulBeta: true,
+    gyeonggiBeta: GYEONGGI_8_OPEN,
+    seoul17Open: SEOUL_17_OPEN,
+    gyeonggiExpansionLawdCds: prodList,
+  });
 
   for (const code of [...GYEONGGI_WAVE2_DISTRICTS, ...GYEONGGI_WAVE2_BH_DISTRICTS]) {
-    assert.equal(prodList.includes(code), false, `${code} must stay OFF in Production`);
+    assert.equal(prodList.includes(code), true, `${code} must be ON in Production`);
     assert.equal(previewDefaultList.includes(code), false, `${code} must stay OFF in default Preview`);
+    assert.equal(map[code].app, true);
+    assert.equal(map[code].search, true);
+    assert.equal(map[code].map, true);
+    assert.equal(map[code].detail, true);
+    assert.equal(map[code].sitemap, false);
+    assert.equal(map[code].seoIndex, false);
+    assert.equal(map[code].stats, false);
+    assert.equal(map[code].report, false);
   }
+  // Wave 3/4 remains OFF in Production
+  assert.equal(prodList.includes('41480'), false, 'Wave 3/4 (41480 파주시) must stay OFF in Production');
 });
 
 test('buildGyeonggiG5Wave2Plan이 Wave 2 셀 수·호출량·품질 가드를 정확히 산출한다', () => {
