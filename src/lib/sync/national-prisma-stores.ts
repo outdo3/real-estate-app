@@ -24,6 +24,7 @@ export type PrismaClientLike = Pick<
   PrismaClient,
   | '$transaction'
   | '$queryRawUnsafe'
+  | '$executeRawUnsafe'
   | 'syncDistributedLock'
   | 'syncTaskQueue'
   | 'dailyMolitQuotaLedger'
@@ -178,23 +179,64 @@ export class PrismaMolitQuotaStore {
     const calls = Math.max(1, Math.floor(params.calls));
 
     return this.prisma.$transaction(async (tx) => {
-      await tx.dailyMolitQuotaLedger.upsert({
-        where: { kstDate },
-        create: {
-          kstDate,
-          dailyLimit: this.dailyLimit,
-          cronReserve: this.cronReserve,
-        },
-        update: {},
-      });
+      await tx.$executeRawUnsafe(
+        `INSERT INTO "daily_molit_quota_ledgers" ("kst_date", "daily_limit", "cron_reserve", "updated_at")
+         VALUES ($1, $2, $3, NOW())
+         ON CONFLICT ("kst_date") DO NOTHING`,
+        kstDate,
+        this.dailyLimit,
+        this.cronReserve
+      );
 
-      const ledger = await tx.dailyMolitQuotaLedger.findUnique({ where: { kstDate } });
-      if (!ledger) return { ok: false, reason: 'LEDGER_NOT_FOUND' };
+      const minRemainingAfter = params.priority === 'BACKFILL' ? this.cronReserve : 0;
+      const requireReset = params.priority === 'BACKFILL' && Boolean(params.requireProviderResetForBackfill);
 
-      if (params.priority === 'BACKFILL' && params.requireProviderResetForBackfill && !ledger.providerResetConfirmed) {
-        return { ok: false, reason: 'PROVIDER_RESET_UNCONFIRMED' };
+      const updatedRows = await tx.$queryRawUnsafe<
+        Array<{
+          daily_limit: number;
+          cron_reserve: number;
+          reserved_calls: number;
+          consumed_calls: number;
+          uncertain_calls: number;
+          provider_reported_remaining: number | null;
+        }>
+      >(
+        `UPDATE "daily_molit_quota_ledgers"
+         SET "reserved_calls" = "reserved_calls" + $2,
+             "cron_calls_used" = "cron_calls_used" + CASE WHEN $3 = 'CRON' THEN $2 ELSE 0 END,
+             "backfill_calls_used" = "backfill_calls_used" + CASE WHEN $3 = 'BACKFILL' THEN $2 ELSE 0 END,
+             "updated_at" = NOW()
+         WHERE "kst_date" = $1
+           AND ($4 = false OR "provider_reset_confirmed" = true)
+           AND (
+             LEAST(
+               GREATEST(0, "daily_limit" - ("reserved_calls" + "consumed_calls" + "uncertain_calls")),
+               COALESCE("provider_reported_remaining", "daily_limit")
+             ) - $2
+           ) >= $5
+         RETURNING "daily_limit", "cron_reserve", "reserved_calls", "consumed_calls", "uncertain_calls", "provider_reported_remaining"`,
+        kstDate,
+        calls,
+        params.priority,
+        requireReset,
+        minRemainingAfter
+      );
+
+      if (updatedRows.length > 0) {
+        const u = updatedRows[0];
+        const internalAfter = Math.max(0, u.daily_limit - (u.reserved_calls + u.consumed_calls + u.uncertain_calls));
+        const remainingAfter =
+          u.provider_reported_remaining != null
+            ? Math.min(internalAfter, u.provider_reported_remaining)
+            : internalAfter;
+        return { ok: true as const, kstDate, remainingAfter };
       }
 
+      const ledger = await tx.dailyMolitQuotaLedger.findUnique({ where: { kstDate } });
+      if (!ledger) return { ok: false as const, reason: 'LEDGER_NOT_FOUND' };
+      if (requireReset && !ledger.providerResetConfirmed) {
+        return { ok: false as const, reason: 'PROVIDER_RESET_UNCONFIRMED' };
+      }
       const internalRemaining = Math.max(
         0,
         ledger.dailyLimit - (ledger.reservedCalls + ledger.consumedCalls + ledger.uncertainCalls)
@@ -203,25 +245,10 @@ export class PrismaMolitQuotaStore {
         ledger.providerReportedRemaining != null
           ? Math.min(internalRemaining, ledger.providerReportedRemaining)
           : internalRemaining;
-
       if (effectiveRemaining < calls) {
-        return { ok: false, reason: 'QUOTA_EXHAUSTED' };
+        return { ok: false as const, reason: 'QUOTA_EXHAUSTED' };
       }
-      if (params.priority === 'BACKFILL' && effectiveRemaining - calls < ledger.cronReserve) {
-        return { ok: false, reason: 'QUOTA_RESERVE_PROTECTED' };
-      }
-
-      await tx.dailyMolitQuotaLedger.update({
-        where: { kstDate },
-        data: {
-          reservedCalls: { increment: calls },
-          ...(params.priority === 'CRON'
-            ? { cronCallsUsed: { increment: calls } }
-            : { backfillCallsUsed: { increment: calls } }),
-        },
-      });
-
-      return { ok: true, kstDate, remainingAfter: effectiveRemaining - calls };
+      return { ok: false as const, reason: 'QUOTA_RESERVE_PROTECTED' };
     });
   }
 

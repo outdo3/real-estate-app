@@ -72,7 +72,64 @@ function createIsolatedMockPrisma(): PrismaClientLike {
 
   const client: unknown = {
     $transaction: async <T>(fn: (tx: unknown) => Promise<T>) => fn(client),
+    $executeRawUnsafe: async (sql: string, ...args: unknown[]) => {
+      if (sql.includes('INSERT INTO "daily_molit_quota_ledgers"')) {
+        const [kstDate, dailyLimit, cronReserve] = args as [string, number, number];
+        if (!ledgers.has(kstDate)) {
+          ledgers.set(kstDate, {
+            id: seq++,
+            kstDate,
+            dailyLimit,
+            cronReserve,
+            reservedCalls: 0,
+            consumedCalls: 0,
+            uncertainCalls: 0,
+            cronCallsUsed: 0,
+            backfillCallsUsed: 0,
+            providerReportedRemaining: null,
+            providerReportedAt: null,
+            providerResetConfirmed: false,
+          });
+        }
+        return 1;
+      }
+      return 0;
+    },
     $queryRawUnsafe: async (sql: string, ...args: unknown[]) => {
+      if (sql.includes('UPDATE "daily_molit_quota_ledgers"')) {
+        const [kstDate, calls, priority, requireReset, minRemainingAfter] = args as [
+          string,
+          number,
+          string,
+          boolean,
+          number,
+        ];
+        const row = ledgers.get(kstDate);
+        if (!row) return [];
+        if (requireReset && !row.providerResetConfirmed) return [];
+        const internalRemaining = Math.max(
+          0,
+          row.dailyLimit - (row.reservedCalls + row.consumedCalls + row.uncertainCalls)
+        );
+        const effective =
+          row.providerReportedRemaining != null
+            ? Math.min(internalRemaining, row.providerReportedRemaining)
+            : internalRemaining;
+        if (effective - calls < minRemainingAfter) return [];
+        row.reservedCalls += calls;
+        if (priority === 'CRON') row.cronCallsUsed += calls;
+        else row.backfillCallsUsed += calls;
+        return [
+          {
+            daily_limit: row.dailyLimit,
+            cron_reserve: row.cronReserve,
+            reserved_calls: row.reservedCalls,
+            consumed_calls: row.consumedCalls,
+            uncertain_calls: row.uncertainCalls,
+            provider_reported_remaining: row.providerReportedRemaining,
+          },
+        ];
+      }
       if (sql.includes('INSERT INTO "sync_distributed_locks"')) {
         const [lockKey, ownerId, now, expires] = args as [string, string, Date, Date];
         const existing = locks.get(lockKey);
@@ -354,6 +411,153 @@ test('G8.1 원자적 쿼터 예약, 불확실(TIMEOUT_UNCERTAIN) 미반환, 23�
 });
 
 test('G8.1 격리 PostgreSQL(TEST_DATABASE_URL) 실DB 동시성 검증', { skip: !process.env.TEST_DATABASE_URL }, async () => {
-  // TEST_DATABASE_URL 환경이 연결된 격리 CI/스테이징에서만 실행
-  assert.ok(process.env.TEST_DATABASE_URL);
+  const testUrl = process.env.TEST_DATABASE_URL!;
+  const parsed = new URL(testUrl);
+  assert.ok(
+    parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost',
+    `Refusing non-local TEST_DATABASE_URL host: ${parsed.hostname}`
+  );
+
+  const { PrismaClient } = await import('@prisma/client');
+  const { PrismaNationalRegionStateStore } = await import('./national-prisma-stores');
+  const pg1 = new PrismaClient({ datasources: { db: { url: testUrl } } });
+  const pg2 = new PrismaClient({ datasources: { db: { url: testUrl } } });
+
+  try {
+    // Clean any leftover test rows
+    await pg1.syncDistributedLock.deleteMany({});
+    await pg1.syncTaskQueue.deleteMany({});
+    await pg1.dailyMolitQuotaLedger.deleteMany({});
+    await pg1.nationalSyncRegionState.deleteMany({});
+
+    const lockStore = new PrismaDistributedLockStore(pg1);
+    const quotaStore = new PrismaMolitQuotaStore(pg1, 10_000, 2_000);
+    const queue = new PrismaSyncTaskQueue(pg1, lockStore, quotaStore);
+    const stateStore = new PrismaNationalRegionStateStore(pg1);
+    const t0 = Date.UTC(2026, 11, 7, 2, 0, 0);
+
+    // 1. 동일 작업 10개 워커 동시 선점 -> 1개만 성공
+    const race10 = await Promise.all(
+      Array.from({ length: 10 }, (_, idx) =>
+        lockStore.acquire({
+          lockKey: 'sync:SALE:41500:202612',
+          ownerId: `pg-worker-${idx}`,
+          ttlMs: 20_000,
+          nowMs: t0,
+        })
+      )
+    );
+    assert.equal(race10.filter((r) => r.ok).length, 1);
+    assert.equal(race10.filter((r) => !r.ok).length, 9);
+
+    // 2. 서로 다른 작업은 병렬 선점 가능
+    const parallelOther = await lockStore.acquire({
+      lockKey: 'sync:SALE:41250:202612',
+      ownerId: 'pg-worker-other',
+      ttlMs: 20_000,
+      nowMs: t0,
+    });
+    assert.equal(parallelOther.ok, true);
+
+    // 3~5. TTL 만료 + 소유권 회복 + Fencing Token 지연 커밋 차단 + 중복 선점 방지
+    await queue.enqueue({ dataset: 'SALE', lawdCd: '41550', dealYmd: '202612', priority: 'CRON' });
+    await queue.enqueue({ dataset: 'SALE', lawdCd: '41550', dealYmd: '202612', priority: 'CRON' });
+    const claimA = await queue.claimNextTask({ ownerId: 'pg-old', nowMs: t0, ttlMs: 2_000 });
+    assert.equal(claimA.ok, true);
+    if (!claimA.ok) return;
+
+    const claimDup = await queue.claimNextTask({ ownerId: 'pg-dup', nowMs: t0 + 500 });
+    assert.equal(claimDup.ok, false);
+
+    // TTL 만료 후 pg-new 획득
+    const reacquire = await lockStore.acquire({
+      lockKey: claimA.lockKey,
+      ownerId: 'pg-new',
+      ttlMs: 20_000,
+      nowMs: t0 + 3_000,
+    });
+    assert.equal(reacquire.ok, true);
+    if (!reacquire.ok) return;
+    assert.ok(reacquire.lock.fencingToken > claimA.fencingToken);
+
+    // 지연된 pg-old 커밋은 STALE_FENCING_TOKEN 차단
+    const stale = await queue.completeWithFencing({
+      taskKey: claimA.taskKey,
+      lockKey: claimA.lockKey,
+      ownerId: 'pg-old',
+      fencingToken: claimA.fencingToken,
+      nowMs: t0 + 3_500,
+      finalStatus: 'COMPLETE',
+      checkpoint: { lastPage: 1, fetched: 10, inserted: 10, updated: 0 },
+    });
+    assert.equal(stale.ok, false);
+    if (!stale.ok) assert.equal(stale.reason, 'STALE_FENCING_TOKEN');
+
+    // 6~7. 실패 후 백오프 영속화 및 체크포인트 재개
+    await queue.failWithBackoff({
+      taskKey: claimA.taskKey,
+      lockKey: claimA.lockKey,
+      ownerId: 'pg-new',
+      fencingToken: reacquire.lock.fencingToken,
+      nowMs: t0 + 4_000,
+      error: 'UPSTREAM_503',
+      partialCheckpoint: { lastPage: 3, fetched: 300, inserted: 250 },
+      backoffMs: 5_000,
+    });
+    const earlyRetry = await queue.claimNextTask({ ownerId: 'pg-resume', nowMs: t0 + 6_000 });
+    assert.equal(earlyRetry.ok, false);
+
+    // 11. 프로세스 재시작 시뮬레이션(새 PrismaClient pg2) 후 영속 상태 확인 및 완료
+    const queueAfterRestart = new PrismaSyncTaskQueue(
+      pg2,
+      new PrismaDistributedLockStore(pg2),
+      new PrismaMolitQuotaStore(pg2, 10_000, 2_000)
+    );
+    const resumed = await queueAfterRestart.claimNextTask({ ownerId: 'pg-resume', nowMs: t0 + 10_000 });
+    assert.equal(resumed.ok, true);
+    if (!resumed.ok) return;
+
+    const done = await queueAfterRestart.completeWithFencing({
+      taskKey: resumed.taskKey,
+      lockKey: resumed.lockKey,
+      ownerId: 'pg-resume',
+      fencingToken: resumed.fencingToken,
+      nowMs: t0 + 11_000,
+      finalStatus: 'COMPLETE',
+      checkpoint: { lastPage: 4, fetched: 350, inserted: 300, updated: 0 },
+    });
+    assert.equal(done.ok, true);
+    await stateStore.recordSuccess({ sidoCode: '41', lawdCd: '41550', collectedYm: '202612', nowMs: t0 + 11_000 });
+
+    // 8~10. 동시 쿼터 예약(2,000 Cron 예약선 유지) + 불확실 호출 이중 반환 방지
+    const qDay = t0 + 24 * 60 * 60 * 1000;
+    const parallelBackfill = await Promise.all(
+      Array.from({ length: 10 }, () => quotaStore.reserveAtomic({ priority: 'BACKFILL', calls: 1_000, nowMs: qDay }))
+    );
+    // 일일 10,000 - Cron 예약 2,000 = 8,000 한도이므로 8개만 성공, 2개는 차단
+    assert.equal(parallelBackfill.filter((r) => r.ok).length, 8);
+    assert.equal(parallelBackfill.filter((r) => !r.ok).length, 2);
+
+    const kstDate = parallelBackfill.find((r) => r.ok)?.kstDate;
+    assert.ok(kstDate);
+    await quotaStore.finalizeCallOutcome({
+      kstDate: kstDate!,
+      calls: 50,
+      outcome: 'TIMEOUT_UNCERTAIN',
+      nowMs: qDay + 1_000,
+    });
+    const ledgerRow = await pg2.dailyMolitQuotaLedger.findUnique({ where: { kstDate: kstDate! } });
+    assert.equal(ledgerRow?.uncertainCalls, 50);
+    // Cron은 2,000 보호 풀 내에서 정상 예약 가능
+    const cronOk = await quotaStore.reserveAtomic({ priority: 'CRON', calls: 100, nowMs: qDay + 2_000 });
+    assert.equal(cronOk.ok, true);
+  } finally {
+    // 12. 전용 테스트 데이터 정리
+    await pg1.syncDistributedLock.deleteMany({});
+    await pg1.syncTaskQueue.deleteMany({});
+    await pg1.dailyMolitQuotaLedger.deleteMany({});
+    await pg1.nationalSyncRegionState.deleteMany({});
+    await pg1.$disconnect();
+    await pg2.$disconnect();
+  }
 });
