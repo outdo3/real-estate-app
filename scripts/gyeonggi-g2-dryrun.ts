@@ -11,7 +11,9 @@
 
 import {
   buildGyeonggiG2Wave1Plan,
+  buildGyeonggiG5Wave2Plan,
   GYEONGGI_WAVE1_DISTRICTS,
+  GYEONGGI_WAVE2_DISTRICTS,
   validateSurgicalRollbackManifest,
 } from '../src/lib/sync/gyeonggi-g2-plan';
 import { resolveSaleSyncScope } from '../src/lib/sync/sale-sync-scope';
@@ -41,27 +43,39 @@ export function runGyeonggiG2DryRun(
   argv: string[] = process.argv.slice(2),
   env: Record<string, string | undefined> = process.env
 ): DryRunReport {
+  const waveArg = argv.find((a) => a.startsWith('--wave='))?.split('=')[1];
+  const wave = waveArg === 'wave2' ? 'wave2' : 'wave1';
+  const targetDistricts = wave === 'wave2' ? GYEONGGI_WAVE2_DISTRICTS : GYEONGGI_WAVE1_DISTRICTS;
+  const scopeName = wave === 'wave2' ? 'gyeonggi-wave2' : 'gyeonggi-wave1';
+
   const wantsApply = argv.includes('--apply');
-  if (wantsApply && (env.ALLOW_PROD_DB_WRITE !== '1' || env.G2_WAVE1_APPLY_APPROVED !== '1')) {
+  const approvedFlag = wave === 'wave2' ? env.G5_WAVE2_APPLY_APPROVED === '1' : env.G2_WAVE1_APPLY_APPROVED === '1';
+  if (wantsApply && (env.ALLOW_PROD_DB_WRITE !== '1' || !approvedFlag)) {
     throw new Error(
-      'BLOCKED_FOR_APPLY: 운영 DB 쓰기는 사용자 승인(G2_WAVE1_APPLY_APPROVED=1) 및 ALLOW_PROD_DB_WRITE=1 없이는 실행할 수 없습니다.'
+      `BLOCKED_FOR_APPLY: 운영 DB 쓰기는 사용자 승인(${wave === 'wave2' ? 'G5_WAVE2_APPLY_APPROVED=1' : 'G2_WAVE1_APPLY_APPROVED=1'}) 및 ALLOW_PROD_DB_WRITE=1 없이는 실행할 수 없습니다.`
     );
   }
 
-  const saleScope = resolveSaleSyncScope('gyeonggi-wave1');
-  const rentScope = resolveRentSyncScope('gyeonggi-wave1');
-  const plan = buildGyeonggiG2Wave1Plan({
-    asOfYm: '202612',
-    saleFromYm: '200601',
-    rentMonths: 24,
-    includeExisting8RentSupplement: true,
-  });
+  const saleScope = resolveSaleSyncScope(scopeName);
+  const rentScope = resolveRentSyncScope(scopeName);
+  const plan =
+    wave === 'wave2'
+      ? buildGyeonggiG5Wave2Plan({ asOfYm: '202612', saleFromYm: '200601', rentMonths: 24 })
+      : buildGyeonggiG2Wave1Plan({
+          asOfYm: '202612',
+          saleFromYm: '200601',
+          rentMonths: 24,
+          includeExisting8RentSupplement: true,
+        });
 
   const rollbackSelfTest = validateSurgicalRollbackManifest({
-    runId: 'g2-wave1-dryrun-check-001',
-    lawdCd: GYEONGGI_WAVE1_DISTRICTS[0],
+    runId: `g2-${wave}-dryrun-check-001`,
+    lawdCd: targetDistricts[0],
     insertedNaturalKeys: ['dryrun-sample-key-1'],
   });
+
+  const targetSet = new Set<string>(targetDistricts);
+  const exposedTargetCount = GYEONGGI_EXPANSION_LAWDCDS.filter((c) => targetSet.has(c)).length;
 
   return {
     mode: 'DRY_RUN',
@@ -70,19 +84,19 @@ export function runGyeonggiG2DryRun(
     kakaoCallsExecuted: 0,
     applyBlockedReason: wantsApply ? null : 'DRY_RUN_DEFAULT_SAFE_MODE',
     publicExposureCheck: {
-      expansionLawdCdsCount: GYEONGGI_EXPANSION_LAWDCDS.length,
-      isDisabledByDefault: GYEONGGI_EXPANSION_LAWDCDS.length === 0,
+      expansionLawdCdsCount: exposedTargetCount,
+      isDisabledByDefault: exposedTargetCount === 0,
     },
     scopeAlignment: {
       saleWave1Ok:
         saleScope.ok &&
-        saleScope.lawdCds?.length === GYEONGGI_WAVE1_DISTRICTS.length &&
-        GYEONGGI_WAVE1_DISTRICTS.every((c) => saleScope.lawdCds!.includes(c)),
+        saleScope.lawdCds?.length === targetDistricts.length &&
+        targetDistricts.every((c) => saleScope.lawdCds!.includes(c)),
       rentWave1Ok:
         rentScope.ok &&
-        rentScope.lawdCds?.length === GYEONGGI_WAVE1_DISTRICTS.length &&
-        GYEONGGI_WAVE1_DISTRICTS.every((c) => rentScope.lawdCds!.includes(c)),
-      districtCount: GYEONGGI_WAVE1_DISTRICTS.length,
+        rentScope.lawdCds?.length === targetDistricts.length &&
+        targetDistricts.every((c) => rentScope.lawdCds!.includes(c)),
+      districtCount: targetDistricts.length,
     },
     plan,
     rollbackSelfTestOk: rollbackSelfTest.ok,
