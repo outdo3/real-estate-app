@@ -12,6 +12,11 @@ import {
 import {
   GYEONGGI_WAVE1_PUBLIC_ENABLED,
   GYEONGGI_WAVE2_PUBLIC_ENABLED,
+  GYEONGGI_WAVE3_PUBLIC_ENABLED,
+  GYEONGGI_WAVE3_LAWDCDS,
+  buildLawdCdEnablementMap,
+  GYEONGGI_8_OPEN,
+  SEOUL_17_OPEN,
   resolveGyeonggiExpansionLawdCds,
 } from '../region/enablement';
 import { runGyeonggiG2DryRun } from '../../../scripts/gyeonggi-g2-dryrun';
@@ -40,19 +45,40 @@ test('G6 Wave 3 대상 8개 지역은 기존 72개 운영 지역(경기 31/서�
   }
 });
 
-test('G6 Wave 3(8개 지역)는 Production과 기본 Preview에서 비공개(OFF) 상태를 유지한다', () => {
+test('G6-LIVE: Wave 3(8개 지역)는 Production 스위치가 켜지면 app/search/map/detail만 열리고 sitemap/seoIndex/stats 및 Wave 4는 닫힌다', () => {
+  assert.equal(GYEONGGI_WAVE3_PUBLIC_ENABLED, true);
+  assert.equal(GYEONGGI_WAVE3_LAWDCDS.length, 8);
   const prodList = resolveGyeonggiExpansionLawdCds(
     'production',
     undefined,
     undefined,
     GYEONGGI_WAVE1_PUBLIC_ENABLED,
-    GYEONGGI_WAVE2_PUBLIC_ENABLED
+    GYEONGGI_WAVE2_PUBLIC_ENABLED,
+    GYEONGGI_WAVE3_PUBLIC_ENABLED
   );
-  const previewDefaultList = resolveGyeonggiExpansionLawdCds('preview', undefined, undefined, false, false);
+  const previewDefaultList = resolveGyeonggiExpansionLawdCds('preview', undefined, undefined, false, false, false);
+  const map = buildLawdCdEnablementMap({
+    seoulBeta: true,
+    gyeonggiBeta: GYEONGGI_8_OPEN,
+    seoul17Open: SEOUL_17_OPEN,
+    gyeonggiExpansionLawdCds: prodList,
+  });
 
   for (const code of GYEONGGI_WAVE3_DISTRICTS) {
-    assert.equal(prodList.includes(code), false, `${code} must stay OFF in Production`);
+    assert.equal(prodList.includes(code), true, `${code} must be ON in Production when Wave 3 switch enabled`);
     assert.equal(previewDefaultList.includes(code), false, `${code} must stay OFF in default Preview`);
+    assert.equal(map[code].app, true);
+    assert.equal(map[code].search, true);
+    assert.equal(map[code].map, true);
+    assert.equal(map[code].detail, true);
+    assert.equal(map[code].sitemap, false);
+    assert.equal(map[code].seoIndex, false);
+    assert.equal(map[code].stats, false);
+    assert.equal(map[code].report, false);
+    assert.equal(map[code].supply, false);
+  }
+  for (const wave4Code of ['41250', '41500', '41550', '41650', '41670', '41800', '41820', '41830']) {
+    assert.equal(prodList.includes(wave4Code), false, `Wave 4 (${wave4Code}) must stay OFF in Production`);
   }
 });
 
