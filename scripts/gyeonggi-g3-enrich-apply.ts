@@ -27,6 +27,7 @@ import {
   GYEONGGI_EXISTING_8_DISTRICTS,
   GYEONGGI_WAVE1_DISTRICTS,
   GYEONGGI_WAVE2_DISTRICTS,
+  GYEONGGI_WAVE2_BH_DISTRICTS,
 } from '../src/lib/sync/gyeonggi-g2-plan';
 import { getRegionByLawdCd } from '../src/lib/region/registry';
 import {
@@ -88,9 +89,17 @@ async function safeKakaoReverseGeocode(lat: number, lng: number, restKey: string
 }
 
 const IS_WAVE2 = process.argv.some((a) => a === '--wave=wave2');
-const TARGET_EXPANSION_DISTRICTS = IS_WAVE2 ? GYEONGGI_WAVE2_DISTRICTS : GYEONGGI_WAVE1_DISTRICTS;
-const TARGET_SUPPLEMENT_DISTRICTS = IS_WAVE2 ? [] : GYEONGGI_EXISTING_8_DISTRICTS;
-const STATE_DIR = path.resolve(__dirname, IS_WAVE2 ? '../tmp/gyeonggi-g5-enrich' : '../tmp/gyeonggi-g3-enrich');
+const IS_WAVE2_BH = process.argv.some((a) => a === '--wave=wave2-bh');
+const TARGET_EXPANSION_DISTRICTS = IS_WAVE2_BH
+  ? GYEONGGI_WAVE2_BH_DISTRICTS
+  : IS_WAVE2
+    ? GYEONGGI_WAVE2_DISTRICTS
+    : GYEONGGI_WAVE1_DISTRICTS;
+const TARGET_SUPPLEMENT_DISTRICTS = IS_WAVE2 || IS_WAVE2_BH ? [] : GYEONGGI_EXISTING_8_DISTRICTS;
+const STATE_DIR = path.resolve(
+  __dirname,
+  IS_WAVE2_BH ? '../tmp/gyeonggi-g5-bh-enrich' : IS_WAVE2 ? '../tmp/gyeonggi-g5-enrich' : '../tmp/gyeonggi-g3-enrich'
+);
 const MANIFESTS_DIR = path.join(STATE_DIR, 'manifests');
 
 function writeJson(filePath: string, data: unknown) {
@@ -154,12 +163,16 @@ async function run() {
   const applyMasters = args.includes('--apply-masters');
   const applyCoords = args.includes('--apply-coords');
 
-  const mastersApproved = IS_WAVE2
-    ? process.env.G5_MASTERS_164_APPROVED === '1'
-    : process.env.G3_MASTERS_273_APPROVED === '1';
-  const coordsApproved = IS_WAVE2
-    ? process.env.G5_COORDS_APPLY_APPROVED === '1'
-    : process.env.G3_COORDS_APPLY_APPROVED === '1';
+  const mastersApproved = IS_WAVE2_BH
+    ? process.env.G5D_BH_MASTERS_APPROVED === '1'
+    : IS_WAVE2
+      ? process.env.G5_MASTERS_164_APPROVED === '1'
+      : process.env.G3_MASTERS_273_APPROVED === '1';
+  const coordsApproved = IS_WAVE2_BH
+    ? process.env.G5D_BH_COORDS_APPROVED === '1'
+    : IS_WAVE2
+      ? process.env.G5_COORDS_APPLY_APPROVED === '1'
+      : process.env.G3_COORDS_APPLY_APPROVED === '1';
 
   if (applyMasters && (process.env.ALLOW_PROD_DB_WRITE !== '1' || !mastersApproved)) {
     throw new Error('BLOCKED_FOR_APPLY_MASTERS: 명시적 승인 환경변수가 필요합니다.');
@@ -349,7 +362,7 @@ async function run() {
       : { totalCallsUsed: 0, results: {} };
 
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const maxCallsBudget = IS_WAVE2 ? 3830 : 3566;
+    const maxCallsBudget = IS_WAVE2_BH ? 2994 : IS_WAVE2 ? 3830 : 3566;
     const updatedManifest: Array<{
       id: number;
       aptSeq: string;
