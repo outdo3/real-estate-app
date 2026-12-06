@@ -1795,3 +1795,85 @@ model OfficetelSyncCell {
   @@index([dataset, dealYmd, status])
   @@map("officetel_sync_cells")
 }
+
+// ── NATIONAL_SYNC_G8_V1 — 전국 공통 수집 엔진 영속화 모델 ──────────────────────
+
+model SyncDistributedLock {
+  id           Int      @id @default(autoincrement())
+  lockKey      String   @unique @map("lock_key")
+  ownerId      String   @map("owner_id")
+  fencingToken Int      @default(1) @map("fencing_token")
+  acquiredAt   DateTime @map("acquired_at")
+  expiresAt    DateTime @map("expires_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@index([expiresAt])
+  @@map("sync_distributed_locks")
+}
+
+model SyncTaskQueue {
+  id               Int       @id @default(autoincrement())
+  taskKey          String    @unique @map("task_key")
+  dataset          String
+  lawdCd           String    @map("lawd_cd")
+  dealYmd          String    @map("deal_ymd")
+  priority         String    @default("CRON")
+  status           String    @default("PENDING")
+  retryCount       Int       @default(0) @map("retry_count")
+  maxRetries       Int       @default(3) @map("max_retries")
+  nextRetryAt      DateTime  @default(now()) @map("next_retry_at")
+  lastError        String?   @map("last_error")
+  lastPage         Int       @default(0) @map("last_page")
+  fetchedCount     Int       @default(0) @map("fetched_count")
+  insertedCount    Int       @default(0) @map("inserted_count")
+  updatedCount     Int       @default(0) @map("updated_count")
+  lastFencingToken Int?      @map("last_fencing_token")
+  claimedBy        String?   @map("claimed_by")
+  completedAt      DateTime? @map("completed_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, priority, nextRetryAt])
+  @@index([lawdCd, dealYmd])
+  @@map("sync_task_queue")
+}
+
+model DailyMolitQuotaLedger {
+  id                        Int       @id @default(autoincrement())
+  kstDate                   String    @unique @map("kst_date")
+  dailyLimit                Int       @default(10000) @map("daily_limit")
+  cronReserve               Int       @default(2000) @map("cron_reserve")
+  reservedCalls             Int       @default(0) @map("reserved_calls")
+  consumedCalls             Int       @default(0) @map("consumed_calls")
+  uncertainCalls            Int       @default(0) @map("uncertain_calls")
+  cronCallsUsed             Int       @default(0) @map("cron_calls_used")
+  backfillCallsUsed         Int       @default(0) @map("backfill_calls_used")
+  providerReportedRemaining Int?      @map("provider_reported_remaining")
+  providerReportedAt        DateTime? @map("provider_reported_at")
+  providerResetConfirmed    Boolean   @default(false) @map("provider_reset_confirmed")
+  createdAt                 DateTime  @default(now()) @map("created_at")
+  updatedAt                 DateTime  @updatedAt @map("updated_at")
+
+  @@map("daily_molit_quota_ledgers")
+}
+
+model NationalSyncRegionState {
+  id              Int       @id @default(autoincrement())
+  sidoCode        String    @map("sido_code")
+  lawdCd          String    @unique @map("lawd_cd")
+  collectSale     Boolean   @default(true) @map("collect_sale")
+  collectRent     Boolean   @default(true) @map("collect_rent")
+  autoSyncEnabled Boolean   @default(false) @map("auto_sync_enabled")
+  cronRegistered  Boolean   @default(false) @map("cron_registered")
+  lastSuccessAt   DateTime? @map("last_success_at")
+  lastCollectedYm String?   @map("last_collected_ym")
+  errorStatus     String    @default("OK") @map("error_status")
+  retryCount      Int       @default(0) @map("retry_count")
+  lastError       String?   @map("last_error")
+  nextRetryAt     DateTime? @map("next_retry_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  @@index([sidoCode, autoSyncEnabled])
+  @@map("national_sync_region_states")
+}
