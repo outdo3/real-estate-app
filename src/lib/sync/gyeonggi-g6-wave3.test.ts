@@ -77,9 +77,6 @@ test('G6-LIVE: Wave 3(8개 지역)는 Production 스위치가 켜지면 app/sear
     assert.equal(map[code].report, false);
     assert.equal(map[code].supply, false);
   }
-  for (const wave4Code of ['41250', '41500', '41550', '41650', '41670', '41800', '41820', '41830']) {
-    assert.equal(prodList.includes(wave4Code), false, `Wave 4 (${wave4Code}) must stay OFF in Production`);
-  }
 });
 
 test('buildGyeonggiG6Wave3Plan이 Wave 3 셀 수·호출량·품질 가드를 정확히 산출한다', () => {

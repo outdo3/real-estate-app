@@ -251,8 +251,8 @@ export const GYEONGGI_WAVE3_LAWDCDS = [
   '41630', // 양주시
 ] as const;
 
-/** Wave 4 마지막 8개 수집 단위 Production 공개 스위치(G7-PRELIVE에서는 반드시 false 유지). */
-export const GYEONGGI_WAVE4_PUBLIC_ENABLED = false;
+/** Wave 4 마지막 8개 수집 단위 Production 공개 스위치(G7-LIVE 사용자 최종 승인 후 main 병합·배포). */
+export const GYEONGGI_WAVE4_PUBLIC_ENABLED = true;
 
 export const GYEONGGI_WAVE4_LAWDCDS = [
   '41250', // 동두천시

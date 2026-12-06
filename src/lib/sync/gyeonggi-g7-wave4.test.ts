@@ -48,41 +48,37 @@ test('G7 Wave 4 대상 8개 지역은 기존 80개 운영 지역(경기 39/서�
   }
 });
 
-test('G7 Wave 4(8개 지역)는 Production과 기본 Preview에서 비공개(OFF) 상태를 유지한다', () => {
+test('G7-LIVE: Wave 4(8개 지역)는 Production 스위치가 켜지면 app/search/map/detail만 열리고 sitemap/seoIndex/stats는 닫힌다', () => {
+  assert.equal(GYEONGGI_WAVE4_PUBLIC_ENABLED, true);
   const prodList = resolveGyeonggiExpansionLawdCds(
     'production',
     undefined,
     undefined,
     GYEONGGI_WAVE1_PUBLIC_ENABLED,
     GYEONGGI_WAVE2_PUBLIC_ENABLED,
-    GYEONGGI_WAVE3_PUBLIC_ENABLED
+    GYEONGGI_WAVE3_PUBLIC_ENABLED,
+    GYEONGGI_WAVE4_PUBLIC_ENABLED
   );
-  const previewDefaultList = resolveGyeonggiExpansionLawdCds('preview', undefined, undefined, false, false, false);
-
-  for (const code of GYEONGGI_WAVE4_DISTRICTS) {
-    assert.equal(prodList.includes(code), false, `${code} must stay OFF in Production`);
-    assert.equal(previewDefaultList.includes(code), false, `${code} must stay OFF in default Preview`);
-  }
-
-  assert.equal(GYEONGGI_WAVE4_PUBLIC_ENABLED, false);
-  const previewOnList = resolveGyeonggiExpansionLawdCds('preview', 'true', GYEONGGI_WAVE4_LAWDCDS.join(','));
-  const previewMap = buildLawdCdEnablementMap({
+  const previewDefaultList = resolveGyeonggiExpansionLawdCds('preview', undefined, undefined, false, false, false, false);
+  const prodMap = buildLawdCdEnablementMap({
     seoulBeta: true,
     gyeonggiBeta: GYEONGGI_8_OPEN,
     seoul17Open: SEOUL_17_OPEN,
-    gyeonggiExpansionLawdCds: previewOnList,
+    gyeonggiExpansionLawdCds: prodList,
   });
+
   for (const code of GYEONGGI_WAVE4_LAWDCDS) {
-    assert.equal(previewOnList.includes(code), true);
-    assert.equal(previewMap[code].app, true);
-    assert.equal(previewMap[code].search, true);
-    assert.equal(previewMap[code].map, true);
-    assert.equal(previewMap[code].detail, true);
-    assert.equal(previewMap[code].stats, false);
-    assert.equal(previewMap[code].report, false);
-    assert.equal(previewMap[code].supply, false);
-    assert.equal(previewMap[code].sitemap, false);
-    assert.equal(previewMap[code].seoIndex, false);
+    assert.equal(prodList.includes(code), true, `${code} must be ON in Production`);
+    assert.equal(previewDefaultList.includes(code), false, `${code} must stay OFF in default Preview`);
+    assert.equal(prodMap[code].app, true);
+    assert.equal(prodMap[code].search, true);
+    assert.equal(prodMap[code].map, true);
+    assert.equal(prodMap[code].detail, true);
+    assert.equal(prodMap[code].stats, false);
+    assert.equal(prodMap[code].report, false);
+    assert.equal(prodMap[code].supply, false);
+    assert.equal(prodMap[code].sitemap, false);
+    assert.equal(prodMap[code].seoIndex, false);
   }
 });
 
