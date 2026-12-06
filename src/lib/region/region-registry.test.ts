@@ -31,27 +31,27 @@ test('2 · 서울 자치구 25개, 전부 leaf', () => {
   assert.equal(seoul.filter((n) => n.parentLawdCd !== null).length, 0, '서울에는 일반구가 없다');
 });
 
-test('3 · 경기 MOLIT leaf 42개', () => {
-  assert.equal(getMolitLeafRegions('41').length, 42);
+test('3 · 경기 MOLIT leaf 47개(부천 3구·화성 4구 일반구 반영)', () => {
+  assert.equal(getMolitLeafRegions('41').length, 47);
 });
 
-test('4 · 경기 부모 시 6개(수원·성남·안양·안산·고양·용인)', () => {
+test('4 · 경기 부모 시 8개(수원·성남·안양·안산·고양·용인·부천·화성)', () => {
   const parents = getSidoRegions('41').filter((n) => !n.isMolitLeaf);
-  assert.equal(parents.length, 6);
-  assert.deepEqual(codes(parents).sort(), ['41110', '41130', '41170', '41270', '41280', '41460']);
+  assert.equal(parents.length, 8);
+  assert.deepEqual(codes(parents).sort(), ['41110', '41130', '41170', '41190', '41270', '41280', '41460', '41590']);
   for (const p of parents) {
     assert.ok(getRegionChildren(p.lawdCd).length >= 2, `${p.name}는 일반구를 가져야 한다`);
   }
 });
 
-test('5 · 경기 전체 48 = 부모 시 6 + 일반구 17 + 단일 시군 25', () => {
+test('5 · 경기 전체 55 = 부모 시 8 + 일반구 24 + 단일 시군 23', () => {
   const gg = getSidoRegions('41');
-  assert.equal(gg.length, 48);
+  assert.equal(gg.length, 55);
   const parents = gg.filter((n) => !n.isMolitLeaf).length;
   const districts = gg.filter((n) => n.type === 'GENERAL_DISTRICT').length;
   const singles = gg.filter((n) => n.isMolitLeaf && n.type !== 'GENERAL_DISTRICT').length;
-  assert.deepEqual({ parents, districts, singles }, { parents: 6, districts: 17, singles: 25 });
-  assert.equal(parents + districts + singles, 48);
+  assert.deepEqual({ parents, districts, singles }, { parents: 8, districts: 24, singles: 23 });
+  assert.equal(parents + districts + singles, 55);
 });
 
 // ── 6~9. lookup ───────────────────────────────────────────────────────────
@@ -104,10 +104,10 @@ test('10 · 모르는 코드는 null — 어떤 지역으로도 fallback하지 �
 
 test('11 · MOLIT leaf 목록에 부모 시 코드가 들어가지 않는다', () => {
   const leaves = codes(getMolitLeafRegions());
-  for (const parent of ['41110', '41130', '41170', '41270', '41280', '41460']) {
+  for (const parent of ['41110', '41130', '41170', '41190', '41270', '41280', '41460', '41590']) {
     assert.ok(!leaves.includes(parent), `부모 시 ${parent}가 수집 대상에 섞였다`);
   }
-  assert.equal(leaves.length, 16 + 25 + 42, '부산16 + 서울25 + 경기leaf42');
+  assert.equal(leaves.length, 16 + 25 + 47, '부산16 + 서울25 + 경기leaf47');
   assert.equal(new Set(leaves).size, leaves.length, 'leaf 목록에 중복 없음');
 });
 
@@ -165,11 +165,11 @@ test('14 · 부산은 모든 축에서 열려 있다(기존 상태 보존)', () 
   assert.deepEqual(getEnabledSidoCodes(), ['26'], '앱에 열린 시도는 부산뿐');
 });
 
-test('15 · 서울 시도 층은 닫힘 — 구는 개별 공개(2026-09-30 서울 17구 공개: 앱·검색·지도·상세·DB 읽기만)', () => {
+test('15 · 서울 시도 층은 닫힘 — 구는 개별 공개(서울 25구 공개: report/supply 포함, stats/sitemap/seoIndex 닫힘)', () => {
   assert.ok(getRegionByLawdCd('11680'), 'registry에는 있어야 한다');
   const e = getSidoEnablement('11');
   assert.deepEqual(e, { app: false, search: false, map: false, detail: false, report: false, stats: false, supply: false, sitemap: false, seoIndex: false, cronSync: false });
-  assert.deepEqual(getRegionEnablement('11680'), { app: true, search: true, map: true, detail: true, report: false, stats: false, supply: false, sitemap: false, seoIndex: false, cronSync: true });
+  assert.deepEqual(getRegionEnablement('11680'), { app: true, search: true, map: true, detail: true, report: true, stats: false, supply: true, sitemap: false, seoIndex: false, cronSync: true });
 });
 
 // GYEONGGI8_PRODUCTION_PUBLIC_ENABLE_V1 — 2026-09-30 경기 8구(41117 포함) 공개. 41135·나머지 경기는 존재하지만 미출시.
@@ -200,7 +200,7 @@ test('18 · lawdCd 중복 없음, 형식은 5자리 숫자', () => {
   const all = codes(REGION_NODES);
   assert.equal(new Set(all).size, all.length, '중복 lawdCd');
   for (const c of all) assert.match(c, /^\d{5}$/);
-  assert.equal(REGION_NODES.length, 16 + 25 + 48);
+  assert.equal(REGION_NODES.length, 16 + 25 + 55);
 });
 
 test('19 · fullName(전체 식별) 중복 없음, 시도 코드는 등록된 것만', () => {

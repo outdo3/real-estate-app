@@ -159,6 +159,12 @@ test('cron: 부산 3개 + 서울 2개 + 경기 2개는 그대로 + 승인된 서
     { path: '/api/cron/sale-sync?mode=apply&scope=gyeonggi-wave1', schedule: '15 20 * * *' },
     { path: '/api/cron/rent-sync?mode=apply&scope=gyeonggi-wave1', schedule: '15 21 * * *' },
     { path: '/api/cron/sale-recheck?mode=apply&scope=gyeonggi-wave1', schedule: '15 0 * * *' },
+    { path: '/api/cron/sale-sync?mode=apply&scope=gyeonggi-wave2', schedule: '30 20 * * *' },
+    { path: '/api/cron/sale-sync?mode=apply&scope=gyeonggi-wave2-bh', schedule: '45 20 * * *' },
+    { path: '/api/cron/rent-sync?mode=apply&scope=gyeonggi-wave2', schedule: '30 21 * * *' },
+    { path: '/api/cron/rent-sync?mode=apply&scope=gyeonggi-wave2-bh', schedule: '45 21 * * *' },
+    { path: '/api/cron/sale-recheck?mode=apply&scope=gyeonggi-wave2', schedule: '30 0 * * *' },
+    { path: '/api/cron/sale-recheck?mode=apply&scope=gyeonggi-wave2-bh', schedule: '45 0 * * *' },
   ]);
   assert.equal(new Set(CRONS.map((c) => c.path)).size, CRONS.length);
   assert.equal(new Set(CRONS.map((c) => c.schedule)).size, CRONS.length, '같은 시각에 두 cron');
