@@ -36,6 +36,7 @@ import {
   GYEONGGI_WAVE2_DISTRICTS,
   GYEONGGI_WAVE2_BH_DISTRICTS,
   GYEONGGI_WAVE3_DISTRICTS,
+  GYEONGGI_WAVE4_DISTRICTS,
 } from '../src/lib/sync/gyeonggi-g2-plan';
 import { getRegionByLawdCd } from '../src/lib/region/registry';
 import { normalizeName } from './seoul-master-seed-plan-logic';
@@ -44,32 +45,37 @@ const WAVE_ARG = process.argv.find((a) => a.startsWith('--wave='))?.split('=')[1
 const IS_WAVE2 = WAVE_ARG === 'wave2';
 const IS_WAVE2_BH = WAVE_ARG === 'wave2-bh';
 const IS_WAVE3 = WAVE_ARG === 'wave3';
-const MAX_TOTAL_MOLIT_CALLS = IS_WAVE3 ? 2800 : IS_WAVE2_BH ? 2441 : IS_WAVE2 ? 3137 : 3584;
+const IS_WAVE4 = WAVE_ARG === 'wave4';
+const MAX_TOTAL_MOLIT_CALLS = IS_WAVE4 ? 2600 : IS_WAVE3 ? 2800 : IS_WAVE2_BH ? 2441 : IS_WAVE2 ? 3137 : 3584;
 const CURRENT_INCOMPLETE_YM = '202612';
 const STATE_DIR = path.resolve(
   __dirname,
-  IS_WAVE3
-    ? '../tmp/gyeonggi-g6-apply'
-    : IS_WAVE2_BH
-      ? '../tmp/gyeonggi-g5-bh-apply'
-      : IS_WAVE2
-        ? '../tmp/gyeonggi-g5-apply'
-        : '../tmp/gyeonggi-g2-apply',
+  IS_WAVE4
+    ? '../tmp/gyeonggi-g7-apply'
+    : IS_WAVE3
+      ? '../tmp/gyeonggi-g6-apply'
+      : IS_WAVE2_BH
+        ? '../tmp/gyeonggi-g5-bh-apply'
+        : IS_WAVE2
+          ? '../tmp/gyeonggi-g5-apply'
+          : '../tmp/gyeonggi-g2-apply',
 );
 const CHECKPOINT_PATH = path.join(STATE_DIR, 'checkpoint.json');
 const QUOTA_LEDGER_PATH = path.join(STATE_DIR, 'quota-ledger.json');
 const MANIFESTS_DIR = path.join(STATE_DIR, 'manifests');
 
 const WAVE1_SET = new Set<string>(
-  IS_WAVE3
-    ? GYEONGGI_WAVE3_DISTRICTS
-    : IS_WAVE2_BH
-      ? GYEONGGI_WAVE2_BH_DISTRICTS
-      : IS_WAVE2
-        ? GYEONGGI_WAVE2_DISTRICTS
-        : GYEONGGI_WAVE1_DISTRICTS,
+  IS_WAVE4
+    ? GYEONGGI_WAVE4_DISTRICTS
+    : IS_WAVE3
+      ? GYEONGGI_WAVE3_DISTRICTS
+      : IS_WAVE2_BH
+        ? GYEONGGI_WAVE2_BH_DISTRICTS
+        : IS_WAVE2
+          ? GYEONGGI_WAVE2_DISTRICTS
+          : GYEONGGI_WAVE1_DISTRICTS,
 );
-const G8_SET = new Set<string>(IS_WAVE2 || IS_WAVE2_BH || IS_WAVE3 ? [] : GYEONGGI_EXISTING_8_DISTRICTS);
+const G8_SET = new Set<string>(IS_WAVE2 || IS_WAVE2_BH || IS_WAVE3 || IS_WAVE4 ? [] : GYEONGGI_EXISTING_8_DISTRICTS);
 
 interface QuotaLedger {
   maxTotalCalls: number;
@@ -205,6 +211,10 @@ async function run() {
   const rollbackPath = argVal('rollback');
 
   const prisma = new PrismaClient();
+
+  if (IS_WAVE4 && !rollbackPath && (process.env.ALLOW_PROD_DB_WRITE !== '1' || process.env.G7_WAVE4_APPLY_APPROVED !== '1')) {
+    throw new Error('BLOCKED_FOR_WAVE4_APPLY: ALLOW_PROD_DB_WRITE=1 및 G7_WAVE4_APPLY_APPROVED=1이 필요합니다.');
+  }
 
   if (rollbackPath) {
     const manifest = JSON.parse(fs.readFileSync(rollbackPath, 'utf8'));
@@ -425,11 +435,13 @@ async function run() {
   };
 
   if (mode === 'pilot') {
-    const pilotDistricts = IS_WAVE3
-      ? ['41220']
-      : IS_WAVE2_BH
-        ? ['41192', '41597']
-        : [IS_WAVE2 ? GYEONGGI_WAVE2_DISTRICTS[0] : '41135'];
+    const pilotDistricts = IS_WAVE4
+      ? ['41500']
+      : IS_WAVE3
+        ? ['41220']
+        : IS_WAVE2_BH
+          ? ['41192', '41597']
+          : [IS_WAVE2 ? GYEONGGI_WAVE2_DISTRICTS[0] : '41135'];
     const pilotMonths = ['202610', '202611', '202612'];
     for (const pilotDistrict of pilotDistricts) {
       for (const ym of pilotMonths) {
@@ -448,14 +460,16 @@ async function run() {
         console.log(JSON.stringify({ pilotDistrict, pilotIdempotencyCheck: { beforeDupCount, afterDupCount, zeroDuplicates: beforeDupCount === afterDupCount } }));
       }
     }
-  } else if (mode === 'wave1-sale' || mode === 'wave2-sale' || mode === 'wave3-sale') {
-    const defaultDistricts = IS_WAVE3
-      ? GYEONGGI_WAVE3_DISTRICTS
-      : IS_WAVE2_BH
-        ? GYEONGGI_WAVE2_BH_DISTRICTS
-        : IS_WAVE2
-          ? GYEONGGI_WAVE2_DISTRICTS
-          : GYEONGGI_WAVE1_DISTRICTS;
+  } else if (mode === 'wave1-sale' || mode === 'wave2-sale' || mode === 'wave3-sale' || mode === 'wave4-sale') {
+    const defaultDistricts = IS_WAVE4
+      ? GYEONGGI_WAVE4_DISTRICTS
+      : IS_WAVE3
+        ? GYEONGGI_WAVE3_DISTRICTS
+        : IS_WAVE2_BH
+          ? GYEONGGI_WAVE2_BH_DISTRICTS
+          : IS_WAVE2
+            ? GYEONGGI_WAVE2_DISTRICTS
+            : GYEONGGI_WAVE1_DISTRICTS;
     const districts = districtsArg ? districtsArg.split(',') : [...defaultDistricts];
     const months = generateYmRange(fromArg || '200601', toArg || '202612');
     for (const lawdCd of districts) {
@@ -466,14 +480,16 @@ async function run() {
       }
       console.log(`[${mode}] district=${lawdCd} done. totalCallsUsed=${ledger.totalCallsUsed}/${MAX_TOTAL_MOLIT_CALLS}, totalInserted=${totalInserted}, mastersCreated=${totalMastersCreated}`);
     }
-  } else if (mode === 'wave1-rent' || mode === 'wave2-rent' || mode === 'wave3-rent') {
-    const defaultDistricts = IS_WAVE3
-      ? GYEONGGI_WAVE3_DISTRICTS
-      : IS_WAVE2_BH
-        ? GYEONGGI_WAVE2_BH_DISTRICTS
-        : IS_WAVE2
-          ? GYEONGGI_WAVE2_DISTRICTS
-          : GYEONGGI_WAVE1_DISTRICTS;
+  } else if (mode === 'wave1-rent' || mode === 'wave2-rent' || mode === 'wave3-rent' || mode === 'wave4-rent') {
+    const defaultDistricts = IS_WAVE4
+      ? GYEONGGI_WAVE4_DISTRICTS
+      : IS_WAVE3
+        ? GYEONGGI_WAVE3_DISTRICTS
+        : IS_WAVE2_BH
+          ? GYEONGGI_WAVE2_BH_DISTRICTS
+          : IS_WAVE2
+            ? GYEONGGI_WAVE2_DISTRICTS
+            : GYEONGGI_WAVE1_DISTRICTS;
     const districts = districtsArg ? districtsArg.split(',') : [...defaultDistricts];
     const months = generateYmRange(fromArg || '202501', toArg || '202612');
     for (const lawdCd of districts) {

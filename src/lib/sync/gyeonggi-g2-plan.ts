@@ -17,6 +17,7 @@ export const GYEONGGI_WAVE1_DISTRICTS = [...GYEONGGI_EXPANSION_WAVES.wave1] as c
 export const GYEONGGI_WAVE2_DISTRICTS = [...GYEONGGI_EXPANSION_WAVES.wave2] as const;
 export const GYEONGGI_WAVE2_BH_DISTRICTS = [...GYEONGGI_EXPANSION_WAVES.wave2BucheonHwaseong] as const;
 export const GYEONGGI_WAVE3_DISTRICTS = [...GYEONGGI_EXPANSION_WAVES.wave3] as const;
+export const GYEONGGI_WAVE4_DISTRICTS = [...GYEONGGI_EXPANSION_WAVES.wave4] as const;
 export const GYEONGGI_EXISTING_8_DISTRICTS = [...GYEONGGI_PUBLIC_8_LAWDCDS] as const;
 
 export type G2StageId = 'MASTER_SEED' | 'SALE_BACKFILL' | 'RENT_BACKFILL' | 'GYEONGGI8_RENT_SUPPLEMENT';
@@ -399,6 +400,16 @@ export function buildGyeonggiG6Wave3Plan(options?: {
   return buildWavePlanForDistricts([...GYEONGGI_WAVE3_DISTRICTS], 'Wave 3', 397, 1.09, 540, 1.20, options);
 }
 
+/** G7 Wave 4 8개 지역 실행 계획(매매 전체 + 전월세 24개월, 15% 여유 포함 상한 2,600회). */
+export function buildGyeonggiG7Wave4Plan(options?: {
+  asOfYm?: string;
+  saleFromYm?: string;
+  rentMonths?: number;
+  usableDailyCalls?: number;
+}): G2ExecutionPlan {
+  return buildWavePlanForDistricts([...GYEONGGI_WAVE4_DISTRICTS], 'Wave 4', 95, 1.01, 115, 1.01, options);
+}
+
 /**
  * Resume / Checkpoint 무결성 판정:
  * 이미 COMPLETE로 기록된 셀은 스킵하고, PARTIAL/ERROR/미실행 셀만 재실행 대상으로 반환한다.
@@ -427,6 +438,7 @@ export function validateSurgicalRollbackManifest(manifest: {
     ...GYEONGGI_WAVE2_DISTRICTS,
     ...GYEONGGI_WAVE2_BH_DISTRICTS,
     ...GYEONGGI_WAVE3_DISTRICTS,
+    ...GYEONGGI_WAVE4_DISTRICTS,
   ]);
   if (!expansionSet.has(manifest.lawdCd)) {
     return { ok: false, reason: `PROTECTED_OR_OUT_OF_WAVE1_DISTRICT:${manifest.lawdCd}` };
