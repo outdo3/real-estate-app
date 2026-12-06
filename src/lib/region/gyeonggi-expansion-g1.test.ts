@@ -50,27 +50,28 @@ const PRIORITY_CANDIDATES = [
   '41281', // 고양시 덕양구
   '41285', // 고양시 일산동구
   '41287', // 고양시 일산서구
-  '41590', // 화성시
+  '41597', // 화성시 동탄구
   '41360', // 남양주시
   '41570', // 김포시
 ] as const;
 
-test('1. 경기도 레지스트리 48개 노드(6개 부모 시 + 42개 MOLIT leaf) 및 웨이브 분할 무누락·무중복', () => {
+test('1. 경기도 레지스트리 55개 노드(8개 부모 시 + 47개 MOLIT leaf) 및 웨이브 분할 무누락·무중복', () => {
   const ggAll = REGION_NODES.filter((n) => n.sidoCode === '41');
   const ggLeaves = getMolitLeafRegions('41');
-  assert.equal(ggAll.length, 48);
-  assert.equal(ggLeaves.length, 42);
-  assert.equal(GYEONGGI_ALL_LEAF_LAWDCDS.length, 42);
+  assert.equal(ggAll.length, 55);
+  assert.equal(ggLeaves.length, 47);
+  assert.equal(GYEONGGI_ALL_LEAF_LAWDCDS.length, 47);
 
   const waveCodes = [
     ...GYEONGGI_EXPANSION_WAVES.wave1,
     ...GYEONGGI_EXPANSION_WAVES.wave2,
+    ...GYEONGGI_EXPANSION_WAVES.wave2BucheonHwaseong,
     ...GYEONGGI_EXPANSION_WAVES.wave3,
     ...GYEONGGI_EXPANSION_WAVES.wave4,
   ];
-  assert.equal(waveCodes.length, 34);
+  assert.equal(waveCodes.length, 39);
   const combined = [...GYEONGGI_PUBLIC_8_LAWDCDS, ...waveCodes];
-  assert.equal(new Set(combined).size, 42);
+  assert.equal(new Set(combined).size, 47);
   assert.deepEqual([...combined].sort(), [...GYEONGGI_ALL_LEAF_LAWDCDS].sort());
 });
 

@@ -26,6 +26,7 @@ import { PrismaClient } from '@prisma/client';
 import {
   GYEONGGI_EXISTING_8_DISTRICTS,
   GYEONGGI_WAVE1_DISTRICTS,
+  GYEONGGI_WAVE2_DISTRICTS,
 } from '../src/lib/sync/gyeonggi-g2-plan';
 import { getRegionByLawdCd } from '../src/lib/region/registry';
 import {
@@ -95,9 +96,13 @@ function writeJson(filePath: string, data: unknown) {
   fs.renameSync(`${filePath}.tmp`, filePath);
 }
 
+const IS_WAVE2 = process.argv.some((a) => a === '--wave=wave2');
+const TARGET_EXPANSION_DISTRICTS = IS_WAVE2 ? GYEONGGI_WAVE2_DISTRICTS : GYEONGGI_WAVE1_DISTRICTS;
+const TARGET_SUPPLEMENT_DISTRICTS = IS_WAVE2 ? [] : GYEONGGI_EXISTING_8_DISTRICTS;
+
 async function analyzeMissing273Masters(prisma: PrismaClient) {
-  const wave1 = [...GYEONGGI_WAVE1_DISTRICTS];
-  const g8 = [...GYEONGGI_EXISTING_8_DISTRICTS];
+  const wave1 = [...TARGET_EXPANSION_DISTRICTS];
+  const g8 = [...TARGET_SUPPLEMENT_DISTRICTS];
   const allTarget = [...wave1, ...g8];
 
   const rows: any[] = await prisma.$queryRawUnsafe(`
@@ -161,14 +166,14 @@ async function run() {
 
   const masterPlan = await analyzeMissing273Masters(prisma);
   const wave1Candidates = masterPlan.candidates.filter((c) =>
-    (GYEONGGI_WAVE1_DISTRICTS as readonly string[]).includes(c.sggCd)
+    (TARGET_EXPANSION_DISTRICTS as readonly string[]).includes(c.sggCd)
   );
   const g8Candidates = masterPlan.candidates.filter((c) =>
-    (GYEONGGI_EXISTING_8_DISTRICTS as readonly string[]).includes(c.sggCd)
+    (TARGET_SUPPLEMENT_DISTRICTS as readonly string[]).includes(c.sggCd)
   );
 
   const wave1Masters = await prisma.apartmentMaster.findMany({
-    where: { sggCd: { in: [...GYEONGGI_WAVE1_DISTRICTS] }, aptSeq: { not: null } },
+    where: { sggCd: { in: [...TARGET_EXPANSION_DISTRICTS] }, aptSeq: { not: null } },
     select: {
       id: true,
       aptSeq: true,

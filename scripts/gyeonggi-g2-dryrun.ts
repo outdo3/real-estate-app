@@ -14,6 +14,7 @@ import {
   buildGyeonggiG5Wave2Plan,
   GYEONGGI_WAVE1_DISTRICTS,
   GYEONGGI_WAVE2_DISTRICTS,
+  GYEONGGI_WAVE2_BH_DISTRICTS,
   validateSurgicalRollbackManifest,
 } from '../src/lib/sync/gyeonggi-g2-plan';
 import { resolveSaleSyncScope } from '../src/lib/sync/sale-sync-scope';
@@ -44,9 +45,14 @@ export function runGyeonggiG2DryRun(
   env: Record<string, string | undefined> = process.env
 ): DryRunReport {
   const waveArg = argv.find((a) => a.startsWith('--wave='))?.split('=')[1];
-  const wave = waveArg === 'wave2' ? 'wave2' : 'wave1';
-  const targetDistricts = wave === 'wave2' ? GYEONGGI_WAVE2_DISTRICTS : GYEONGGI_WAVE1_DISTRICTS;
-  const scopeName = wave === 'wave2' ? 'gyeonggi-wave2' : 'gyeonggi-wave1';
+  const wave = waveArg === 'wave2-bh' ? 'wave2-bh' : waveArg === 'wave2' ? 'wave2' : 'wave1';
+  const targetDistricts =
+    wave === 'wave2-bh'
+      ? GYEONGGI_WAVE2_BH_DISTRICTS
+      : wave === 'wave2'
+        ? GYEONGGI_WAVE2_DISTRICTS
+        : GYEONGGI_WAVE1_DISTRICTS;
+  const scopeName = wave === 'wave2-bh' ? 'gyeonggi-wave2-bh' : wave === 'wave2' ? 'gyeonggi-wave2' : 'gyeonggi-wave1';
 
   const wantsApply = argv.includes('--apply');
   const approvedFlag = wave === 'wave2' ? env.G5_WAVE2_APPLY_APPROVED === '1' : env.G2_WAVE1_APPLY_APPROVED === '1';
@@ -59,8 +65,14 @@ export function runGyeonggiG2DryRun(
   const saleScope = resolveSaleSyncScope(scopeName);
   const rentScope = resolveRentSyncScope(scopeName);
   const plan =
-    wave === 'wave2'
-      ? buildGyeonggiG5Wave2Plan({ asOfYm: '202612', saleFromYm: '200601', rentMonths: 24 })
+    wave === 'wave2' || wave === 'wave2-bh'
+      ? (() => {
+          const p = buildGyeonggiG5Wave2Plan({ asOfYm: '202612', saleFromYm: '200601', rentMonths: 24 });
+          if (wave === 'wave2-bh') {
+            for (const s of p.stages) s.lawdCds = [...GYEONGGI_WAVE2_BH_DISTRICTS];
+          }
+          return p;
+        })()
       : buildGyeonggiG2Wave1Plan({
           asOfYm: '202612',
           saleFromYm: '200601',

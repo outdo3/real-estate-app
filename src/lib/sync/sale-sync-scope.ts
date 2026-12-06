@@ -70,6 +70,7 @@ export type SaleSyncScope =
   | 'gyeonggi'
   | 'gyeonggi-wave1'
   | 'gyeonggi-wave2'
+  | 'gyeonggi-wave2-bh'
   | 'gyeonggi-wave3'
   | 'gyeonggi-wave4';
 
@@ -86,6 +87,7 @@ export function resolveSaleSyncScope(raw: string | null): ResolvedSaleSyncScope 
   if (raw === 'gyeonggi') return { ok: true, scope: 'gyeonggi', lawdCds: [...GYEONGGI_SALE_SYNC_LAWDCDS] };
   if (raw === 'gyeonggi-wave1') return { ok: true, scope: 'gyeonggi-wave1', lawdCds: [...GYEONGGI_EXPANSION_WAVES.wave1] };
   if (raw === 'gyeonggi-wave2') return { ok: true, scope: 'gyeonggi-wave2', lawdCds: [...GYEONGGI_EXPANSION_WAVES.wave2] };
+  if (raw === 'gyeonggi-wave2-bh') return { ok: true, scope: 'gyeonggi-wave2-bh', lawdCds: [...GYEONGGI_EXPANSION_WAVES.wave2BucheonHwaseong] };
   if (raw === 'gyeonggi-wave3') return { ok: true, scope: 'gyeonggi-wave3', lawdCds: [...GYEONGGI_EXPANSION_WAVES.wave3] };
   if (raw === 'gyeonggi-wave4') return { ok: true, scope: 'gyeonggi-wave4', lawdCds: [...GYEONGGI_EXPANSION_WAVES.wave4] };
   return { ok: false, error: 'invalid scope' };

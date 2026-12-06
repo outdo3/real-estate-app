@@ -15,6 +15,7 @@ import { getRegionByLawdCd } from '../region/registry';
 
 export const GYEONGGI_WAVE1_DISTRICTS = [...GYEONGGI_EXPANSION_WAVES.wave1] as const;
 export const GYEONGGI_WAVE2_DISTRICTS = [...GYEONGGI_EXPANSION_WAVES.wave2] as const;
+export const GYEONGGI_WAVE2_BH_DISTRICTS = [...GYEONGGI_EXPANSION_WAVES.wave2BucheonHwaseong] as const;
 export const GYEONGGI_EXISTING_8_DISTRICTS = [...GYEONGGI_PUBLIC_8_LAWDCDS] as const;
 
 export type G2StageId = 'MASTER_SEED' | 'SALE_BACKFILL' | 'RENT_BACKFILL' | 'GYEONGGI8_RENT_SUPPLEMENT';
@@ -394,7 +395,7 @@ export function validateSurgicalRollbackManifest(manifest: {
   if (!manifest.runId || manifest.runId.trim().length < 6) {
     return { ok: false, reason: 'INVALID_RUN_ID' };
   }
-  const expansionSet = new Set<string>([...GYEONGGI_WAVE1_DISTRICTS, ...GYEONGGI_WAVE2_DISTRICTS]);
+  const expansionSet = new Set<string>([...GYEONGGI_WAVE1_DISTRICTS, ...GYEONGGI_WAVE2_DISTRICTS, ...GYEONGGI_WAVE2_BH_DISTRICTS]);
   if (!expansionSet.has(manifest.lawdCd)) {
     return { ok: false, reason: `PROTECTED_OR_OUT_OF_WAVE1_DISTRICT:${manifest.lawdCd}` };
   }
