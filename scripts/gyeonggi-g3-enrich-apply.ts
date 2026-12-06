@@ -87,7 +87,10 @@ async function safeKakaoReverseGeocode(lat: number, lng: number, restKey: string
   };
 }
 
-const STATE_DIR = path.resolve(__dirname, '../tmp/gyeonggi-g3-enrich');
+const IS_WAVE2 = process.argv.some((a) => a === '--wave=wave2');
+const TARGET_EXPANSION_DISTRICTS = IS_WAVE2 ? GYEONGGI_WAVE2_DISTRICTS : GYEONGGI_WAVE1_DISTRICTS;
+const TARGET_SUPPLEMENT_DISTRICTS = IS_WAVE2 ? [] : GYEONGGI_EXISTING_8_DISTRICTS;
+const STATE_DIR = path.resolve(__dirname, IS_WAVE2 ? '../tmp/gyeonggi-g5-enrich' : '../tmp/gyeonggi-g3-enrich');
 const MANIFESTS_DIR = path.join(STATE_DIR, 'manifests');
 
 function writeJson(filePath: string, data: unknown) {
@@ -95,10 +98,6 @@ function writeJson(filePath: string, data: unknown) {
   fs.writeFileSync(`${filePath}.tmp`, JSON.stringify(data, null, 2), 'utf8');
   fs.renameSync(`${filePath}.tmp`, filePath);
 }
-
-const IS_WAVE2 = process.argv.some((a) => a === '--wave=wave2');
-const TARGET_EXPANSION_DISTRICTS = IS_WAVE2 ? GYEONGGI_WAVE2_DISTRICTS : GYEONGGI_WAVE1_DISTRICTS;
-const TARGET_SUPPLEMENT_DISTRICTS = IS_WAVE2 ? [] : GYEONGGI_EXISTING_8_DISTRICTS;
 
 async function analyzeMissing273Masters(prisma: PrismaClient) {
   const wave1 = [...TARGET_EXPANSION_DISTRICTS];
@@ -155,11 +154,18 @@ async function run() {
   const applyMasters = args.includes('--apply-masters');
   const applyCoords = args.includes('--apply-coords');
 
-  if (applyMasters && (process.env.ALLOW_PROD_DB_WRITE !== '1' || process.env.G3_MASTERS_273_APPROVED !== '1')) {
-    throw new Error('BLOCKED_FOR_APPLY_MASTERS: 명시적 승인(G3_MASTERS_273_APPROVED=1 & ALLOW_PROD_DB_WRITE=1)이 필요합니다.');
+  const mastersApproved = IS_WAVE2
+    ? process.env.G5_MASTERS_164_APPROVED === '1'
+    : process.env.G3_MASTERS_273_APPROVED === '1';
+  const coordsApproved = IS_WAVE2
+    ? process.env.G5_COORDS_APPLY_APPROVED === '1'
+    : process.env.G3_COORDS_APPLY_APPROVED === '1';
+
+  if (applyMasters && (process.env.ALLOW_PROD_DB_WRITE !== '1' || !mastersApproved)) {
+    throw new Error('BLOCKED_FOR_APPLY_MASTERS: 명시적 승인 환경변수가 필요합니다.');
   }
-  if (applyCoords && (process.env.ALLOW_PROD_DB_WRITE !== '1' || process.env.G3_COORDS_APPLY_APPROVED !== '1')) {
-    throw new Error('BLOCKED_FOR_APPLY_COORDS: 명시적 승인(G3_COORDS_APPLY_APPROVED=1 & ALLOW_PROD_DB_WRITE=1)이 필요합니다.');
+  if (applyCoords && (process.env.ALLOW_PROD_DB_WRITE !== '1' || !coordsApproved)) {
+    throw new Error('BLOCKED_FOR_APPLY_COORDS: 명시적 승인 환경변수가 필요합니다.');
   }
 
   const prisma = new PrismaClient();
@@ -343,7 +349,7 @@ async function run() {
       : { totalCallsUsed: 0, results: {} };
 
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const maxCallsBudget = 3566;
+    const maxCallsBudget = IS_WAVE2 ? 3830 : 3566;
     const updatedManifest: Array<{
       id: number;
       aptSeq: string;
