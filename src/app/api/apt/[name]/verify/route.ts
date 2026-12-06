@@ -22,6 +22,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ name
   const { searchParams } = new URL(request.url);
   const dong = searchParams.get('dong') || undefined;
   const aptSeq = searchParams.get('aptSeq') || undefined;
+  const lawdCdParam = searchParams.get('lawdCd') || undefined;
 
   if (!aptName) {
     return NextResponse.json({ hasTrades: false, hasUnitTypes: false }, { status: 400 });
@@ -29,8 +30,25 @@ export async function GET(request: Request, { params }: { params: Promise<{ name
 
   // GYEONGGI_PUBLIC_EXPOSURE_GUARD_V1 — canonical aptSeq가 공개되지 않은 지역이면 "거래 있음"으로 상세 진입을
   // 안내하지 않는다(경기 거래는 DB에 있지만 공개 대상이 아니다).
-  if (aptSeq && !isPublicRegionAllowed(aptSeq.slice(0, 5), 'detail')) {
-    return NextResponse.json({ hasTrades: false, hasUnitTypes: false, regionUnsupported: true });
+  // 화성시 4개 구(41591/41593/41595/41597)는 원천 aptSeq 접두가 41590-*이므로 ApartmentMaster.sggCd 또는 lawdCd로 보완 판정한다.
+  if (aptSeq) {
+    let allowed = isPublicRegionAllowed(aptSeq.slice(0, 5), 'detail');
+    if (!allowed && aptSeq.startsWith('41590-')) {
+      if (lawdCdParam && isPublicRegionAllowed(lawdCdParam, 'detail')) {
+        allowed = true;
+      } else {
+        const master = await prisma.apartmentMaster.findUnique({
+          where: { aptSeq },
+          select: { sggCd: true },
+        });
+        if (master?.sggCd && isPublicRegionAllowed(master.sggCd, 'detail')) {
+          allowed = true;
+        }
+      }
+    }
+    if (!allowed) {
+      return NextResponse.json({ hasTrades: false, hasUnitTypes: false, regionUnsupported: true });
+    }
   }
 
   const identityKey = aptSeq ? `id:${aptSeq}` : dong ? `nd:${aptName}|${dong}` : null;

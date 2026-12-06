@@ -172,7 +172,7 @@ test('상세 DB-first는 aptSeq 구 코드가 cronSync 지역일 때만(부산·
   const { resolve } = await import('node:path');
   const { isTradeDbFirstLawdCd } = await import('./region/enablement');
   const route = readFileSync(resolve(__dirname, '../app/api/apt/[name]/route.ts'), 'utf8');
-  assert.match(route, /if \(aptSeq && isTradeDbFirstLawdCd\(aptSeq\.slice\(0, 5\)\)\) \{\s*const db = await readDetailSaleTradesFromDb\(aptSeq, period\);/);
+  assert.match(route, /if\s*\(\s*aptSeq\s*&&\s*\(isTradeDbFirstLawdCd\(aptSeq\.slice\(0,\s*5\)\)\s*\|\|\s*\(aptSeq\.startsWith\('41590-'\)\s*&&\s*isTradeDbFirstLawdCd\(lawdCd\)\)\)\s*\)\s*\{\s*const db = await readDetailSaleTradesFromDb\(aptSeq, period\);/);
   assert.equal(isTradeDbFirstLawdCd('26140-1164'.slice(0, 5)), true, '부산은 기존 DB-first 그대로');
   // SEOUL25_PRODUCTION_PUBLIC_ENABLE_V1 — 서울 17구 공개(DB 전용) 뒤로 강남도 DB-first. 미공개 경기는 아니다.
   assert.equal(isTradeDbFirstLawdCd('11680-218'.slice(0, 5)), true, '서울 17구(공개)는 DB-first');

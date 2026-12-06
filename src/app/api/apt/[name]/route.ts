@@ -288,7 +288,11 @@ export async function GET(
         // 완전하다고 보장되는 지역뿐이다. 그 밖의 지역(예: 서울 강남구 1회성 파일럿 46행)은 DB에
         // 일부 달만 있어도 전체 이력을 가려 버리므로 MOLIT 결과를 유지한다. 지역은 URL lawdCd가
         // 아니라 aptSeq 자체의 구 코드("{lawdCd}-{일련번호}")로 판정한다.
-        if (aptSeq && isTradeDbFirstLawdCd(aptSeq.slice(0, 5))) {
+        if (
+          aptSeq &&
+          (isTradeDbFirstLawdCd(aptSeq.slice(0, 5)) ||
+            (aptSeq.startsWith('41590-') && isTradeDbFirstLawdCd(lawdCd)))
+        ) {
           const db = await readDetailSaleTradesFromDb(aptSeq, period);
           if (type === 'apt') {
             if (db.usedDb) {
@@ -382,7 +386,10 @@ export async function GET(
     // 완전성과 무관하므로 그대로 전달하되, 소스를 명시해 소비자가 구분할 수 있게 한다.
     // DB 경로에서는 MOLIT 전월 실패(apiError)가 "거래 없음"으로 읽히면 안 되므로
     // apiError를 승격하지 않는다 — 실제로 거래를 확보했기 때문이다.
-    const isDbFirstRegion = !!canonicalAptSeqForRead && isTradeDbFirstLawdCd(canonicalAptSeqForRead.slice(0, 5));
+    const isDbFirstRegion =
+      !!canonicalAptSeqForRead &&
+      (isTradeDbFirstLawdCd(canonicalAptSeqForRead.slice(0, 5)) ||
+        (canonicalAptSeqForRead.startsWith('41590-') && isTradeDbFirstLawdCd(lawdCd)));
     const usedDb = tradeDataSource === 'DB' || isDbFirstRegion;
     return NextResponse.json({
       trades: activeTrades,
