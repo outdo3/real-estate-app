@@ -18,6 +18,7 @@ import { createMolitXmlParser, mapMolitItems } from '../src/lib/api-molit';
 import { classifySaleCellCompleteness, type SaleCellStatus } from './sale-pagination-logic';
 import { molitQuotaDecision, type QuotaDecision } from '../src/lib/sync/molit-quota-guard';
 import { planRequestAttempt, type RequestDeadline } from '../src/lib/sync/run-deadline';
+import { getDefaultMolitQuotaBridge } from '../src/lib/sync/molit-central-quota-bridge';
 
 const ENDPOINT = 'http://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev';
 const PAGE_SIZE = 1000; // 기존 api-molit.ts와 동일한 관행값
@@ -68,6 +69,9 @@ async function fetchOnePage(lawdCd: string, dealYmd: string, pageNo: number, dea
   const wait = Math.max(0, MIN_INTERVAL_MS - (Date.now() - lastFetchAt));
   const attempt = planRequestAttempt(deadline, wait);
   if (!attempt.ok) return { ok: false, rawItems: [], totalCount: null, rateLimited: false, deadlineStopped: true };
+  const bridge = await getDefaultMolitQuotaBridge();
+  const bridgeBefore = await bridge.beforeHttpRequest({ priority: 'CRON' });
+  if (!bridgeBefore.proceed) return { ok: false, rawItems: [], totalCount: null, rateLimited: false, quotaStopped: true };
   if (wait > 0) await sleep(wait);
   lastFetchAt = Date.now();
 
@@ -83,6 +87,12 @@ async function fetchOnePage(lawdCd: string, dealYmd: string, pageNo: number, dea
       saleQuotaObserved.remaining = Number(remainingHeader);
       saleQuotaObserved.at = Date.now();
     }
+    await bridge.afterHttpResponse({
+      mode: bridgeBefore.mode,
+      token: bridgeBefore.token,
+      status: response.status,
+      rateLimitRemaining: remainingHeader,
+    });
     const textData = await response.text();
     // APT_DETAIL_NAME_TYPE_HOTFIX 후속 — fetchMolitData()와 동일한 파서를 쓴다.
     // 단지명 태그만 숫자 변환을 끄는 설정이라 resultCode/totalCount/거래금액/면적 등
@@ -110,7 +120,13 @@ async function fetchOnePage(lawdCd: string, dealYmd: string, pageNo: number, dea
     const rawItems = jsonObj.response?.body?.items?.item;
     const itemsArray: any[] = rawItems ? (Array.isArray(rawItems) ? rawItems : [rawItems]) : [];
     return { ok: true, rawItems: itemsArray, totalCount, rateLimited: false };
-  } catch {
+  } catch (err) {
+    const name = (err as { name?: string } | null)?.name ?? '';
+    await bridge.afterHttpError({
+      mode: bridgeBefore.mode,
+      token: bridgeBefore.token,
+      isTimeout: name === 'TimeoutError' || name === 'AbortError',
+    });
     return { ok: false, rawItems: [], totalCount: null, rateLimited: false };
   }
 }

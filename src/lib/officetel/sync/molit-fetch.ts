@@ -14,6 +14,7 @@
 import { XMLParser } from 'fast-xml-parser';
 import { planRequestAttempt, type RequestDeadline } from '../../sync/run-deadline';
 import { molitQuotaDecision, type QuotaObservation } from '../../sync/molit-quota-guard';
+import { getDefaultMolitQuotaBridge } from '../../sync/molit-central-quota-bridge';
 import type { OfficetelFailureReason, OfficetelSyncDataset, RawOfficetelRow } from './types';
 
 export const OFFICETEL_ENDPOINTS: Record<OfficetelSyncDataset, string> = {
@@ -131,6 +132,9 @@ export async function fetchOfficetelCell(
     const wait = Math.max(0, minInterval - (now() - lastRequestAt));
     const plan = planRequestAttempt(deps.deadline, wait);
     if (!plan.ok) return { ok: false, reason: 'TIMEOUT', retryable: false, stop: 'DEADLINE_REACHED' };
+    const bridge = await getDefaultMolitQuotaBridge();
+    const bridgeBefore = await bridge.beforeHttpRequest({ priority: 'CRON', nowMs: now() });
+    if (!bridgeBefore.proceed) return { ok: false, reason: 'QUOTA', retryable: false, stop: 'QUOTA_RESERVE_REACHED' };
     if (wait > 0) await sleep(wait);
     lastRequestAt = now();
     try {
@@ -140,9 +144,23 @@ export async function fetchOfficetelCell(
         quota.remaining = Number(h);
         quota.at = now();
       }
+      await bridge.afterHttpResponse({
+        mode: bridgeBefore.mode,
+        token: bridgeBefore.token,
+        status: res.status,
+        rateLimitRemaining: h,
+        nowMs: now(),
+      });
       return parseOfficetelPage(res.status, res.text);
     } catch (e) {
-      return { ok: false, reason: failureReasonOfThrown(e), retryable: true };
+      const reason = failureReasonOfThrown(e);
+      await bridge.afterHttpError({
+        mode: bridgeBefore.mode,
+        token: bridgeBefore.token,
+        isTimeout: reason === 'TIMEOUT',
+        nowMs: now(),
+      });
+      return { ok: false, reason, retryable: true };
     }
   };
 

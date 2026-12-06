@@ -14,6 +14,7 @@ import { XMLParser } from 'fast-xml-parser';
 import type { RawMolitRentItem } from './rent-history-logic';
 import { classifyRentCellCompleteness, type RentCellStatus } from './rent-completeness-logic';
 import { planRequestAttempt, type RequestDeadline } from '../../src/lib/sync/run-deadline';
+import { getDefaultMolitQuotaBridge } from '../../src/lib/sync/molit-central-quota-bridge';
 
 const ENDPOINT = 'http://apis.data.go.kr/1613000/RTMSDataSvcAptRent/getRTMSDataSvcAptRent';
 const PAGE_SIZE = 1000; // 기존 api-molit.ts와 동일한 관행값
@@ -51,6 +52,9 @@ async function fetchOnePage(lawdCd: string, dealYmd: string, pageNo: number, dea
   const wait = Math.max(0, MIN_INTERVAL_MS - (Date.now() - lastFetchAt));
   const attempt = planRequestAttempt(deadline, wait);
   if (!attempt.ok) return { ok: false, items: [], totalCount: null, rateLimited: false, deadlineStopped: true };
+  const bridge = await getDefaultMolitQuotaBridge();
+  const bridgeBefore = await bridge.beforeHttpRequest({ priority: 'CRON' });
+  if (!bridgeBefore.proceed) return { ok: false, items: [], totalCount: null, rateLimited: false, deadlineStopped: true };
   if (wait > 0) await sleep(wait);
   lastFetchAt = Date.now();
 
@@ -60,6 +64,12 @@ async function fetchOnePage(lawdCd: string, dealYmd: string, pageNo: number, dea
       method: 'GET',
       headers: { Accept: 'application/xml, text/xml, */*' },
       signal: AbortSignal.timeout(attempt.timeoutMs),
+    });
+    await bridge.afterHttpResponse({
+      mode: bridgeBefore.mode,
+      token: bridgeBefore.token,
+      status: response.status,
+      rateLimitRemaining: response.headers?.get?.('x-ratelimit-remaining'),
     });
     const textData = await response.text();
     const parser = new XMLParser({ ignoreAttributes: false, parseTagValue: true });
@@ -84,7 +94,13 @@ async function fetchOnePage(lawdCd: string, dealYmd: string, pageNo: number, dea
     const rawItems = jsonObj.response?.body?.items?.item;
     const itemsArray: RawMolitRentItem[] = rawItems ? (Array.isArray(rawItems) ? rawItems : [rawItems]) : [];
     return { ok: true, items: itemsArray, totalCount, rateLimited: false };
-  } catch {
+  } catch (err) {
+    const name = (err as { name?: string } | null)?.name ?? '';
+    await bridge.afterHttpError({
+      mode: bridgeBefore.mode,
+      token: bridgeBefore.token,
+      isTimeout: name === 'TimeoutError' || name === 'AbortError',
+    });
     return { ok: false, items: [], totalCount: null, rateLimited: false };
   }
 }
