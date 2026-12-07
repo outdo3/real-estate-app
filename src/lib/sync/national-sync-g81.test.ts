@@ -67,6 +67,22 @@ function createIsolatedMockPrisma(): PrismaClientLike {
       providerResetConfirmed: boolean;
     }
   >();
+  const opLedgers = new Map<
+    string,
+    {
+      id: number;
+      kstDate: string;
+      operationKey: string;
+      dailyLimit: number;
+      cronReserve: number;
+      reservedCalls: number;
+      consumedCalls: number;
+      uncertainCalls: number;
+      providerReportedRemaining: number | null;
+      providerReportedAt: Date | null;
+      providerResetConfirmed: boolean;
+    }
+  >();
   const states = new Map<string, Record<string, unknown>>();
   let seq = 1;
 
@@ -93,9 +109,66 @@ function createIsolatedMockPrisma(): PrismaClientLike {
         }
         return 1;
       }
+      if (sql.includes('INSERT INTO "daily_molit_operation_quota_ledgers"')) {
+        const [kstDate, operationKey, dailyLimit, cronReserve] = args as [string, string, number, number];
+        const key = `${kstDate}:${operationKey}`;
+        if (!opLedgers.has(key)) {
+          opLedgers.set(key, {
+            id: seq++,
+            kstDate,
+            operationKey,
+            dailyLimit,
+            cronReserve,
+            reservedCalls: 0,
+            consumedCalls: 0,
+            uncertainCalls: 0,
+            providerReportedRemaining: null,
+            providerReportedAt: null,
+            providerResetConfirmed: false,
+          });
+        }
+        return 1;
+      }
+      if (sql.includes('UPDATE "daily_molit_operation_quota_ledgers"')) {
+        const [kstDate, operationKey, calls] = args as [string, string, number];
+        const row = opLedgers.get(`${kstDate}:${operationKey}`);
+        if (row) row.reservedCalls = Math.max(0, row.reservedCalls - calls);
+        return row ? 1 : 0;
+      }
       return 0;
     },
     $queryRawUnsafe: async (sql: string, ...args: unknown[]) => {
+      if (sql.includes('UPDATE "daily_molit_operation_quota_ledgers"')) {
+        const [kstDate, operationKey, calls, requireReset, minRemainingAfter] = args as [
+          string,
+          string,
+          number,
+          boolean,
+          number,
+        ];
+        const row = opLedgers.get(`${kstDate}:${operationKey}`);
+        if (!row) return [];
+        if (requireReset && !row.providerResetConfirmed) return [];
+        const internalRemaining = Math.max(
+          0,
+          row.dailyLimit - (row.reservedCalls + row.consumedCalls + row.uncertainCalls)
+        );
+        const effective =
+          row.providerReportedRemaining != null
+            ? Math.min(internalRemaining, row.providerReportedRemaining)
+            : internalRemaining;
+        if (effective - calls < minRemainingAfter) return [];
+        row.reservedCalls += calls;
+        return [
+          {
+            daily_limit: row.dailyLimit,
+            reserved_calls: row.reservedCalls,
+            consumed_calls: row.consumedCalls,
+            uncertain_calls: row.uncertainCalls,
+            provider_reported_remaining: row.providerReportedRemaining,
+          },
+        ];
+      }
       if (sql.includes('UPDATE "daily_molit_quota_ledgers"')) {
         const [kstDate, calls, priority, requireReset, minRemainingAfter] = args as [
           string,
@@ -111,11 +184,7 @@ function createIsolatedMockPrisma(): PrismaClientLike {
           0,
           row.dailyLimit - (row.reservedCalls + row.consumedCalls + row.uncertainCalls)
         );
-        const effective =
-          row.providerReportedRemaining != null
-            ? Math.min(internalRemaining, row.providerReportedRemaining)
-            : internalRemaining;
-        if (effective - calls < minRemainingAfter) return [];
+        if (internalRemaining - calls < minRemainingAfter) return [];
         row.reservedCalls += calls;
         if (priority === 'CRON') row.cronCallsUsed += calls;
         else row.backfillCallsUsed += calls;
@@ -261,6 +330,33 @@ function createIsolatedMockPrisma(): PrismaClientLike {
       findUnique: async ({ where }: { where: { kstDate: string } }) => ledgers.get(where.kstDate) ?? null,
       update: async ({ where, data }: { where: { kstDate: string }; data: Record<string, unknown> }) => {
         const row = ledgers.get(where.kstDate)!;
+        for (const [k, v] of Object.entries(data)) {
+          if (v && typeof v === 'object' && 'increment' in v) {
+            (row as unknown as Record<string, number>)[k] += (v as { increment: number }).increment;
+          } else if (v && typeof v === 'object' && 'decrement' in v) {
+            (row as unknown as Record<string, number>)[k] -= (v as { decrement: number }).decrement;
+          } else {
+            (row as unknown as Record<string, unknown>)[k] = v;
+          }
+        }
+        return row;
+      },
+    },
+    dailyMolitOperationQuotaLedger: {
+      findUnique: async ({
+        where,
+      }: {
+        where: { daily_molit_op_quota_key: { kstDate: string; operationKey: string } };
+      }) => opLedgers.get(`${where.daily_molit_op_quota_key.kstDate}:${where.daily_molit_op_quota_key.operationKey}`) ?? null,
+      update: async ({
+        where,
+        data,
+      }: {
+        where: { daily_molit_op_quota_key: { kstDate: string; operationKey: string } };
+        data: Record<string, unknown>;
+      }) => {
+        const key = `${where.daily_molit_op_quota_key.kstDate}:${where.daily_molit_op_quota_key.operationKey}`;
+        const row = opLedgers.get(key)!;
         for (const [k, v] of Object.entries(data)) {
           if (v && typeof v === 'object' && 'increment' in v) {
             (row as unknown as Record<string, number>)[k] += (v as { increment: number }).increment;
@@ -427,6 +523,7 @@ test('G8.1 격리 PostgreSQL(TEST_DATABASE_URL) 실DB 동시성 검증', { skip:
     // Clean any leftover test rows
     await pg1.syncDistributedLock.deleteMany({});
     await pg1.syncTaskQueue.deleteMany({});
+    await pg1.dailyMolitOperationQuotaLedger.deleteMany({});
     await pg1.dailyMolitQuotaLedger.deleteMany({});
     await pg1.nationalSyncRegionState.deleteMany({});
 

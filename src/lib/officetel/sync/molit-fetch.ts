@@ -133,7 +133,7 @@ export async function fetchOfficetelCell(
     const plan = planRequestAttempt(deps.deadline, wait);
     if (!plan.ok) return { ok: false, reason: 'TIMEOUT', retryable: false, stop: 'DEADLINE_REACHED' };
     const bridge = await getDefaultMolitQuotaBridge();
-    const bridgeBefore = await bridge.beforeHttpRequest({ priority: 'CRON', nowMs: now() });
+    const bridgeBefore = await bridge.beforeHttpRequest({ priority: 'CRON', operationKey: dataset, nowMs: now() });
     if (!bridgeBefore.proceed) return { ok: false, reason: 'QUOTA', retryable: false, stop: 'QUOTA_RESERVE_REACHED' };
     if (wait > 0) await sleep(wait);
     lastRequestAt = now();

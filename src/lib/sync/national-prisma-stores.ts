@@ -28,8 +28,16 @@ export type PrismaClientLike = Pick<
   | 'syncDistributedLock'
   | 'syncTaskQueue'
   | 'dailyMolitQuotaLedger'
+  | 'dailyMolitOperationQuotaLedger'
   | 'nationalSyncRegionState'
 >;
+
+export type MolitOperationKey =
+  | 'APT_SALE'
+  | 'APT_RENT'
+  | 'OFFICETEL_SALE'
+  | 'OFFICETEL_RENT'
+  | 'GENERAL';
 
 export class PrismaDistributedLockStore implements DistributedLockStore {
   constructor(private readonly prisma: PrismaClientLike) {}
@@ -173,9 +181,11 @@ export class PrismaMolitQuotaStore {
     priority: QuotaPriority;
     calls: number;
     nowMs: number;
+    operationKey?: MolitOperationKey;
     requireProviderResetForBackfill?: boolean;
-  }): Promise<{ ok: true; kstDate: string; remainingAfter: number } | { ok: false; reason: string }> {
+  }): Promise<{ ok: true; kstDate: string; operationKey: MolitOperationKey; remainingAfter: number } | { ok: false; reason: string }> {
     const kstDate = kstDateOf(params.nowMs);
+    const operationKey: MolitOperationKey = params.operationKey ?? 'GENERAL';
     const calls = Math.max(1, Math.floor(params.calls));
 
     return this.prisma.$transaction(async (tx) => {
@@ -187,10 +197,70 @@ export class PrismaMolitQuotaStore {
         this.dailyLimit,
         this.cronReserve
       );
+      await tx.$executeRawUnsafe(
+        `INSERT INTO "daily_molit_operation_quota_ledgers" ("kst_date", "operation_key", "daily_limit", "cron_reserve", "updated_at")
+         VALUES ($1, $2, $3, $4, NOW())
+         ON CONFLICT ("kst_date", "operation_key") DO NOTHING`,
+        kstDate,
+        operationKey,
+        this.dailyLimit,
+        this.cronReserve
+      );
 
       const minRemainingAfter = params.priority === 'BACKFILL' ? this.cronReserve : 0;
       const requireReset = params.priority === 'BACKFILL' && Boolean(params.requireProviderResetForBackfill);
 
+      // 1. 오퍼레이션별 한도 + 제공자 오퍼레이션 잔여량 선검증
+      const opRows = await tx.$queryRawUnsafe<
+        Array<{
+          daily_limit: number;
+          reserved_calls: number;
+          consumed_calls: number;
+          uncertain_calls: number;
+          provider_reported_remaining: number | null;
+        }>
+      >(
+        `UPDATE "daily_molit_operation_quota_ledgers"
+         SET "reserved_calls" = "reserved_calls" + $3,
+             "updated_at" = NOW()
+         WHERE "kst_date" = $1
+           AND "operation_key" = $2
+           AND ($4 = false OR "provider_reset_confirmed" = true)
+           AND (
+             LEAST(
+               GREATEST(0, "daily_limit" - ("reserved_calls" + "consumed_calls" + "uncertain_calls")),
+               COALESCE("provider_reported_remaining", "daily_limit")
+             ) - $3
+           ) >= $5
+         RETURNING "daily_limit", "reserved_calls", "consumed_calls", "uncertain_calls", "provider_reported_remaining"`,
+        kstDate,
+        operationKey,
+        calls,
+        requireReset,
+        minRemainingAfter
+      );
+
+      if (opRows.length === 0) {
+        const opLedger = await tx.dailyMolitOperationQuotaLedger.findUnique({
+          where: { daily_molit_op_quota_key: { kstDate, operationKey } },
+        });
+        if (!opLedger) return { ok: false as const, reason: 'OP_LEDGER_NOT_FOUND' };
+        if (requireReset && !opLedger.providerResetConfirmed) {
+          return { ok: false as const, reason: 'PROVIDER_RESET_UNCONFIRMED' };
+        }
+        const opInternal = Math.max(
+          0,
+          opLedger.dailyLimit - (opLedger.reservedCalls + opLedger.consumedCalls + opLedger.uncertainCalls)
+        );
+        const opEff =
+          opLedger.providerReportedRemaining != null
+            ? Math.min(opInternal, opLedger.providerReportedRemaining)
+            : opInternal;
+        if (opEff < calls) return { ok: false as const, reason: 'QUOTA_EXHAUSTED' };
+        return { ok: false as const, reason: 'QUOTA_RESERVE_PROTECTED' };
+      }
+
+      // 2. 전체 계정 합산 한도 검증 (모든 오퍼레이션 합계 보호)
       const updatedRows = await tx.$queryRawUnsafe<
         Array<{
           daily_limit: number;
@@ -209,10 +279,7 @@ export class PrismaMolitQuotaStore {
          WHERE "kst_date" = $1
            AND ($4 = false OR "provider_reset_confirmed" = true)
            AND (
-             LEAST(
-               GREATEST(0, "daily_limit" - ("reserved_calls" + "consumed_calls" + "uncertain_calls")),
-               COALESCE("provider_reported_remaining", "daily_limit")
-             ) - $2
+             GREATEST(0, "daily_limit" - ("reserved_calls" + "consumed_calls" + "uncertain_calls")) - $2
            ) >= $5
          RETURNING "daily_limit", "cron_reserve", "reserved_calls", "consumed_calls", "uncertain_calls", "provider_reported_remaining"`,
         kstDate,
@@ -224,13 +291,26 @@ export class PrismaMolitQuotaStore {
 
       if (updatedRows.length > 0) {
         const u = updatedRows[0];
-        const internalAfter = Math.max(0, u.daily_limit - (u.reserved_calls + u.consumed_calls + u.uncertain_calls));
-        const remainingAfter =
-          u.provider_reported_remaining != null
-            ? Math.min(internalAfter, u.provider_reported_remaining)
-            : internalAfter;
-        return { ok: true as const, kstDate, remainingAfter };
+        const opU = opRows[0];
+        const globalInternalAfter = Math.max(0, u.daily_limit - (u.reserved_calls + u.consumed_calls + u.uncertain_calls));
+        const opInternalAfter = Math.max(0, opU.daily_limit - (opU.reserved_calls + opU.consumed_calls + opU.uncertain_calls));
+        const opEffAfter =
+          opU.provider_reported_remaining != null
+            ? Math.min(opInternalAfter, opU.provider_reported_remaining)
+            : opInternalAfter;
+        const remainingAfter = Math.min(globalInternalAfter, opEffAfter);
+        return { ok: true as const, kstDate, operationKey, remainingAfter };
       }
+
+      // 전체 계정 한도 초과 시 방금 증가시킨 오퍼레이션 예약분을 롤백(트랜잭션 내 또는 명시 차감)
+      await tx.$executeRawUnsafe(
+        `UPDATE "daily_molit_operation_quota_ledgers"
+         SET "reserved_calls" = GREATEST(0, "reserved_calls" - $3), "updated_at" = NOW()
+         WHERE "kst_date" = $1 AND "operation_key" = $2`,
+        kstDate,
+        operationKey,
+        calls
+      );
 
       const ledger = await tx.dailyMolitQuotaLedger.findUnique({ where: { kstDate } });
       if (!ledger) return { ok: false as const, reason: 'LEDGER_NOT_FOUND' };
@@ -241,11 +321,7 @@ export class PrismaMolitQuotaStore {
         0,
         ledger.dailyLimit - (ledger.reservedCalls + ledger.consumedCalls + ledger.uncertainCalls)
       );
-      const effectiveRemaining =
-        ledger.providerReportedRemaining != null
-          ? Math.min(internalRemaining, ledger.providerReportedRemaining)
-          : internalRemaining;
-      if (effectiveRemaining < calls) {
+      if (internalRemaining < calls) {
         return { ok: false as const, reason: 'QUOTA_EXHAUSTED' };
       }
       return { ok: false as const, reason: 'QUOTA_RESERVE_PROTECTED' };
@@ -254,17 +330,26 @@ export class PrismaMolitQuotaStore {
 
   /**
    * 예약된 호출의 실제 결과 반영:
-   * - SUCCESS / HTTP_429 / HTTP_5XX: reserved -> consumed 전환
-   * - TIMEOUT_UNCERTAIN: reserved -> uncertain 전환 (절대 반환하지 않음)
+   * - 전역 원장(daily_molit_quota_ledgers): 전체 소비/불확실 합산, 전역 잔여량은 LEAST로 보수 유지
+   * - 오퍼레이션 원장(daily_molit_operation_quota_ledgers): API별 잔여량 독립 보존 + 역순 오래된 응답 덮어쓰기 차단
    */
   async finalizeCallOutcome(params: {
     kstDate: string;
     calls: number;
     outcome: CallOutcome;
+    operationKey?: MolitOperationKey;
     providerRemaining?: number | null;
     nowMs: number;
   }): Promise<void> {
     const calls = Math.max(1, Math.floor(params.calls));
+    const operationKey: MolitOperationKey = params.operationKey ?? 'GENERAL';
+    const hasProviderRemaining =
+      params.providerRemaining != null && Number.isFinite(params.providerRemaining);
+    const parsedRemaining = hasProviderRemaining
+      ? Math.max(0, Math.floor(params.providerRemaining!))
+      : null;
+    const reportedAt = new Date(params.nowMs);
+
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(
         `INSERT INTO "daily_molit_quota_ledgers" ("kst_date", "daily_limit", "cron_reserve", "updated_at")
@@ -274,9 +359,27 @@ export class PrismaMolitQuotaStore {
         this.dailyLimit,
         this.cronReserve
       );
+      await tx.$executeRawUnsafe(
+        `INSERT INTO "daily_molit_operation_quota_ledgers" ("kst_date", "operation_key", "daily_limit", "cron_reserve", "updated_at")
+         VALUES ($1, $2, $3, $4, NOW())
+         ON CONFLICT ("kst_date", "operation_key") DO NOTHING`,
+        params.kstDate,
+        operationKey,
+        this.dailyLimit,
+        this.cronReserve
+      );
+
       const ledger = await tx.dailyMolitQuotaLedger.findUnique({ where: { kstDate: params.kstDate } });
       if (!ledger) return;
       const releaseReserved = Math.min(ledger.reservedCalls, calls);
+
+      // 전역 원장: LEAST로 보수적 하한만 반영해 타 API의 높은 잔여량이 낮은 API 잔여량을 덮어쓰지 못하게 함
+      const nextGlobalProviderRemaining =
+        parsedRemaining != null
+          ? ledger.providerReportedRemaining != null
+            ? Math.min(ledger.providerReportedRemaining, parsedRemaining)
+            : parsedRemaining
+          : undefined;
 
       await tx.dailyMolitQuotaLedger.update({
         where: { kstDate: params.kstDate },
@@ -285,15 +388,48 @@ export class PrismaMolitQuotaStore {
           ...(params.outcome === 'TIMEOUT_UNCERTAIN'
             ? { uncertainCalls: { increment: calls } }
             : { consumedCalls: { increment: calls } }),
-          ...(params.providerRemaining != null && Number.isFinite(params.providerRemaining)
+          ...(nextGlobalProviderRemaining !== undefined
             ? {
-                providerReportedRemaining: Math.max(0, Math.floor(params.providerRemaining)),
-                providerReportedAt: new Date(params.nowMs),
-                providerResetConfirmed: params.providerRemaining > ledger.cronReserve,
+                providerReportedRemaining: nextGlobalProviderRemaining,
+                providerReportedAt: reportedAt,
+                providerResetConfirmed: nextGlobalProviderRemaining > ledger.cronReserve,
               }
             : {}),
         },
       });
+
+      // 오퍼레이션별 원장: 최신 응답 시각(nowMs >= providerReportedAt)일 때만 잔여량 갱신(역순 도착 차단)
+      const opLedger = await tx.dailyMolitOperationQuotaLedger.findUnique({
+        where: { daily_molit_op_quota_key: { kstDate: params.kstDate, operationKey } },
+      });
+      if (opLedger) {
+        const opRelease = Math.min(opLedger.reservedCalls, calls);
+        const isFreshTimestamp =
+          !opLedger.providerReportedAt || params.nowMs >= opLedger.providerReportedAt.getTime();
+        const shouldUpdateOpRemaining = parsedRemaining != null && isFreshTimestamp;
+        const nextOpRemaining = shouldUpdateOpRemaining
+          ? opLedger.providerReportedRemaining != null
+            ? Math.min(opLedger.providerReportedRemaining, parsedRemaining!)
+            : parsedRemaining!
+          : undefined;
+
+        await tx.dailyMolitOperationQuotaLedger.update({
+          where: { daily_molit_op_quota_key: { kstDate: params.kstDate, operationKey } },
+          data: {
+            reservedCalls: { decrement: opRelease },
+            ...(params.outcome === 'TIMEOUT_UNCERTAIN'
+              ? { uncertainCalls: { increment: calls } }
+              : { consumedCalls: { increment: calls } }),
+            ...(nextOpRemaining !== undefined
+              ? {
+                  providerReportedRemaining: nextOpRemaining,
+                  providerReportedAt: reportedAt,
+                  providerResetConfirmed: nextOpRemaining > opLedger.cronReserve,
+                }
+              : {}),
+          },
+        });
+      }
     });
   }
 }

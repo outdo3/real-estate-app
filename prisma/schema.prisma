@@ -1857,6 +1857,26 @@ model DailyMolitQuotaLedger {
   @@map("daily_molit_quota_ledgers")
 }
 
+model DailyMolitOperationQuotaLedger {
+  id                        Int       @id @default(autoincrement())
+  kstDate                   String    @map("kst_date")
+  operationKey              String    @map("operation_key")
+  dailyLimit                Int       @default(10000) @map("daily_limit")
+  cronReserve               Int       @default(2000) @map("cron_reserve")
+  reservedCalls             Int       @default(0) @map("reserved_calls")
+  consumedCalls             Int       @default(0) @map("consumed_calls")
+  uncertainCalls            Int       @default(0) @map("uncertain_calls")
+  providerReportedRemaining Int?      @map("provider_reported_remaining")
+  providerReportedAt        DateTime? @map("provider_reported_at")
+  providerResetConfirmed    Boolean   @default(false) @map("provider_reset_confirmed")
+  createdAt                 DateTime  @default(now()) @map("created_at")
+  updatedAt                 DateTime  @updatedAt @map("updated_at")
+
+  @@unique([kstDate, operationKey], name: "daily_molit_op_quota_key")
+  @@index([kstDate])
+  @@map("daily_molit_operation_quota_ledgers")
+}
+
 model NationalSyncRegionState {
   id              Int       @id @default(autoincrement())
   sidoCode        String    @map("sido_code")

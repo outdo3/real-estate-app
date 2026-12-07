@@ -1,6 +1,8 @@
 import { XMLParser } from 'fast-xml-parser';
 import { dedupMolitInFlight, runMolitGuarded, type MolitAttemptOutcome, type MolitGuardDeps } from './molit-rate-guard';
 import { isDbOnlyLawdCd } from './region/enablement';
+import { getDefaultMolitQuotaBridge } from './sync/molit-central-quota-bridge';
+import type { MolitOperationKey } from './sync/national-prisma-stores';
 import { TRADE_PREPARING_MESSAGE } from './trade-read-state';
 
 const API_KEY = process.env.DATA_GO_KR_API_KEY;
@@ -142,7 +144,26 @@ async function fetchMolitPageRaw({ lawdCd, dealYmd, type }: FetchParams, pageNo:
   // 이상을 실제로 읽을 수 있게 된다.
   const url = `${endpoint}?serviceKey=${finalKey}&LAWD_CD=${lawdCd}&DEAL_YMD=${dealYmd}&pageNo=${pageNo}&numOfRows=${MOLIT_PAGE_SIZE}`;
 
-    const response = await fetch(url, {
+  const operationKey: MolitOperationKey =
+    type === 'apt'
+      ? 'APT_SALE'
+      : type === 'rent'
+        ? 'APT_RENT'
+        : type === 'officetel'
+          ? 'OFFICETEL_SALE'
+          : 'GENERAL';
+  const bridge = await getDefaultMolitQuotaBridge();
+  const preQuota = await bridge.beforeHttpRequest({
+    priority: 'CRON',
+    operationKey,
+  });
+  if (!preQuota.proceed) {
+    throw new Error(`MOLIT central quota blocked (${operationKey}): ${preQuota.reason}`);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
       method: 'GET',
       headers: {
         'Accept': 'application/xml, text/xml, */*'
@@ -152,8 +173,26 @@ async function fetchMolitPageRaw({ lawdCd, dealYmd, type }: FetchParams, pageNo:
       // 짧은 타임아웃을 주어 안될 경우 바로 Mock으로 넘어가게 함 (Node 16+ AbortSignal)
       signal: AbortSignal.timeout(5000)
     });
-    
-    const textData = await response.text();
+  } catch (error) {
+    const isTimeout =
+      error instanceof Error &&
+      (error.name === 'TimeoutError' || error.name === 'AbortError' || /timeout|aborted/i.test(error.message));
+    await bridge.afterHttpError({
+      mode: preQuota.mode,
+      token: preQuota.token,
+      isTimeout,
+    });
+    throw error;
+  }
+
+  await bridge.afterHttpResponse({
+    mode: preQuota.mode,
+    token: preQuota.token,
+    status: response.status,
+    rateLimitRemaining: response.headers.get('x-ratelimit-remaining'),
+  });
+
+  const textData = await response.text();
     
     const parser = createMolitXmlParser();
 

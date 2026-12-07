@@ -70,7 +70,7 @@ async function fetchOnePage(lawdCd: string, dealYmd: string, pageNo: number, dea
   const attempt = planRequestAttempt(deadline, wait);
   if (!attempt.ok) return { ok: false, rawItems: [], totalCount: null, rateLimited: false, deadlineStopped: true };
   const bridge = await getDefaultMolitQuotaBridge();
-  const bridgeBefore = await bridge.beforeHttpRequest({ priority: 'CRON' });
+  const bridgeBefore = await bridge.beforeHttpRequest({ priority: 'CRON', operationKey: 'APT_SALE' });
   if (!bridgeBefore.proceed) return { ok: false, rawItems: [], totalCount: null, rateLimited: false, quotaStopped: true };
   if (wait > 0) await sleep(wait);
   lastFetchAt = Date.now();

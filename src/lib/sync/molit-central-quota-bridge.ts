@@ -8,7 +8,7 @@
  */
 
 import { kstDateOf } from './molit-quota-guard';
-import { PrismaMolitQuotaStore, type CallOutcome } from './national-prisma-stores';
+import { PrismaMolitQuotaStore, type CallOutcome, type MolitOperationKey } from './national-prisma-stores';
 import type { QuotaPriority } from './national-quota-manager';
 
 export type MolitQuotaBridgeMode = 'LEGACY' | 'OBSERVE' | 'CENTRAL_RESERVE';
@@ -24,6 +24,7 @@ export function resolveMolitQuotaBridgeMode(
 
 export interface BridgeReservationToken {
   kstDate: string;
+  operationKey: MolitOperationKey;
   requestKey?: string;
   finalized: boolean;
 }
@@ -42,12 +43,14 @@ export class MolitCentralQuotaBridge {
 
   async beforeHttpRequest(params: {
     priority: QuotaPriority;
+    operationKey?: MolitOperationKey;
     nowMs?: number;
     requireProviderResetForBackfill?: boolean;
     requestKey?: string;
   }): Promise<BeforeHttpRequestResult> {
     const mode = this.modeProvider();
     const nowMs = params.nowMs ?? Date.now();
+    const operationKey: MolitOperationKey = params.operationKey ?? 'GENERAL';
 
     if (mode === 'LEGACY') {
       return { proceed: true, mode, token: null };
@@ -57,7 +60,7 @@ export class MolitCentralQuotaBridge {
       return {
         proceed: true,
         mode,
-        token: { kstDate: kstDateOf(nowMs), requestKey: params.requestKey, finalized: false },
+        token: { kstDate: kstDateOf(nowMs), operationKey, requestKey: params.requestKey, finalized: false },
       };
     }
 
@@ -75,6 +78,7 @@ export class MolitCentralQuotaBridge {
         priority: params.priority,
         calls: 1,
         nowMs,
+        operationKey,
         requireProviderResetForBackfill: params.requireProviderResetForBackfill,
       });
       if (!res.ok) {
@@ -84,7 +88,7 @@ export class MolitCentralQuotaBridge {
       return {
         proceed: true,
         mode,
-        token: { kstDate: res.kstDate, requestKey: params.requestKey, finalized: false },
+        token: { kstDate: res.kstDate, operationKey, requestKey: params.requestKey, finalized: false },
       };
     } catch {
       return { proceed: false, mode, reason: 'QUOTA_DB_ERROR' };
@@ -120,6 +124,7 @@ export class MolitCentralQuotaBridge {
         kstDate: params.token.kstDate,
         calls: 1,
         outcome,
+        operationKey: params.token.operationKey,
         providerRemaining: parsedRemaining,
         nowMs,
       });
@@ -146,6 +151,7 @@ export class MolitCentralQuotaBridge {
         kstDate: params.token.kstDate,
         calls: 1,
         outcome: params.isTimeout ? 'TIMEOUT_UNCERTAIN' : 'HTTP_5XX',
+        operationKey: params.token.operationKey,
         nowMs,
       });
     } catch {

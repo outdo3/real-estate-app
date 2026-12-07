@@ -113,6 +113,7 @@ test(
     const pg2 = new PrismaClient({ datasources: { db: { url: testUrl } } });
 
     try {
+      await pg1.dailyMolitOperationQuotaLedger.deleteMany({});
       await pg1.dailyMolitQuotaLedger.deleteMany({});
       const store1 = new PrismaMolitQuotaStore(pg1, 10_000, 2_000);
       const bridge1 = new MolitCentralQuotaBridge(store1, () => 'CENTRAL_RESERVE');
