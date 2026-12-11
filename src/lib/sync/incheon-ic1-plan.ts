@@ -2,7 +2,8 @@
  * INCHEON_EXPANSION_IC1_PLAN_V1 — 인천광역시 2군 9구(11개 지역) 실데이터 수집 계획 및 검증 모듈.
  *
  * 기존 경기도 G2/G6 계획 엔진(generateYmRange, filterPendingCells, stop/quality guard)을
- * 재사용하며, 2026-07-01 행정구역 개편(제물포구/영종구/서해구/검단구)의 이력 연속성을 보장한다.
+ * 재사용한다. 2026-07-01 개편 신설구(제물포구/영종구/서해구/검단구)는 MOLIT가 과거 이력까지
+ * 신코드로 제공하므로, 전체 기간을 현행 11개 코드로만 조회한다(구코드 조회 금지).
  */
 
 import {
@@ -44,7 +45,7 @@ export interface IncheonStagePlan {
 export interface IncheonDistrictEstimate {
   lawdCd: string;
   name: string;
-  wave: 'wave1' | 'wave2-legacy' | 'wave2-new';
+  wave: 'wave1' | 'wave2';
   saleCells: number;
   rentCells: number;
   totalCells: number;
@@ -146,9 +147,8 @@ export function buildIncheonIc1Wave1Plan(options?: {
 }
 
 /**
- * Wave 2 (2026-07-01 개편 4개 신설구: 28125, 28155, 28275, 28290 + 구코드 3개 이력 연결) 수집 계획.
- * - 202606 이하: 종전 3개 코드(28110, 28140, 28260)로 중복·누락 없이 조회
- * - 202607 이상: 신설 4개 코드(28125, 28155, 28275, 28290)로 조회
+ * Wave 2 (2026-07-01 개편 4개 신설구: 28125, 28155, 28275, 28290) 수집 계획.
+ * MOLIT가 개편 전 이력도 신코드로 돌려주므로 Wave 1과 같은 전체 기간을 신코드로 조회한다.
  */
 export function buildIncheonIc1Wave2Plan(options?: {
   asOfYm?: string;
@@ -162,22 +162,16 @@ export function buildIncheonIc1Wave2Plan(options?: {
   const stages: IncheonStagePlan[] = [
     summarizeStage({
       stageId: 'SALE_BACKFILL',
-      label: '인천 Wave 2 (개편 4개 신설구 + 구코드 3개 이력 분할) 매매 전체 이력 백필',
-      windows: [
-        buildWindow(INCHEON_LEGACY_PRE_202607_CODES, saleFromYm, '202606'),
-        buildWindow(INCHEON_WAVE2_REORG_NEW_DISTRICTS, INCHEON_REORG_EFFECTIVE_YM, asOfYm),
-      ],
+      label: '인천 Wave 2 (개편 4개 신설구) 매매 전체 이력 백필',
+      windows: [buildWindow(INCHEON_WAVE2_REORG_NEW_DISTRICTS, saleFromYm, asOfYm)],
       avgRowsPerCell: 210,
       avgCallsPerCell: 1.05,
       bytesPerRow: 520,
     }),
     summarizeStage({
       stageId: 'RENT_BACKFILL',
-      label: '인천 Wave 2 (개편 4개 신설구 + 구코드 3개 이력 분할) 전월세 24개월 백필',
-      windows: [
-        buildWindow(INCHEON_LEGACY_PRE_202607_CODES, rentFromYm, '202606'),
-        buildWindow(INCHEON_WAVE2_REORG_NEW_DISTRICTS, INCHEON_REORG_EFFECTIVE_YM, asOfYm),
-      ],
+      label: '인천 Wave 2 (개편 4개 신설구) 전월세 24개월 백필',
+      windows: [buildWindow(INCHEON_WAVE2_REORG_NEW_DISTRICTS, rentFromYm, asOfYm)],
       avgRowsPerCell: 380,
       avgCallsPerCell: 1.15,
       bytesPerRow: 400,
@@ -198,7 +192,7 @@ export function buildIncheonIc1AllPlan(options?: {
   const stages: IncheonStagePlan[] = [
     summarizeStage({
       stageId: 'SALE_BACKFILL',
-      label: '인천 IC1 전체(2군 9구 + 구코드 분할) 매매 전체 이력 백필',
+      label: '인천 IC1 전체(2군 9구) 매매 전체 이력 백필',
       windows: [...w1.stages[0].windows, ...w2.stages[0].windows],
       avgRowsPerCell: 217,
       avgCallsPerCell: 1.05,
@@ -206,7 +200,7 @@ export function buildIncheonIc1AllPlan(options?: {
     }),
     summarizeStage({
       stageId: 'RENT_BACKFILL',
-      label: '인천 IC1 전체(2군 9구 + 구코드 분할) 전월세 24개월 백필',
+      label: '인천 IC1 전체(2군 9구) 전월세 24개월 백필',
       windows: [...w1.stages[1].windows, ...w2.stages[1].windows],
       avgRowsPerCell: 407,
       avgCallsPerCell: 1.15,
@@ -219,7 +213,6 @@ export function buildIncheonIc1AllPlan(options?: {
 
 function buildPerDistrictEstimates(stages: IncheonStagePlan[]): IncheonDistrictEstimate[] {
   const byCode = new Map<string, IncheonDistrictEstimate>();
-  const legacySet = new Set<string>(INCHEON_LEGACY_PRE_202607_CODES);
   const newSet = new Set<string>(INCHEON_WAVE2_REORG_NEW_DISTRICTS);
 
   for (const stage of stages) {
@@ -233,7 +226,7 @@ function buildPerDistrictEstimates(stages: IncheonStagePlan[]): IncheonDistrictE
         const existing = byCode.get(lawdCd) ?? {
           lawdCd,
           name: INCHEON_DISTRICT_NAMES[lawdCd] ?? lawdCd,
-          wave: legacySet.has(lawdCd) ? 'wave2-legacy' : newSet.has(lawdCd) ? 'wave2-new' : 'wave1',
+          wave: newSet.has(lawdCd) ? 'wave2' : 'wave1',
           saleCells: 0,
           rentCells: 0,
           totalCells: 0,
@@ -259,19 +252,10 @@ function buildPerDistrictEstimates(stages: IncheonStagePlan[]): IncheonDistrictE
   return Array.from(byCode.values());
 }
 
-/** 개편 전(<=202606)과 개편 후(>=202607) 수집 창이 겹치지 않는지 검증한다. */
-export function assertNoOverlappingReorgWindows(plan: IncheonIc1WavePlan): boolean {
-  const legacySet = new Set<string>(INCHEON_LEGACY_PRE_202607_CODES);
-  const newSet = new Set<string>(INCHEON_WAVE2_REORG_NEW_DISTRICTS);
-  for (const stage of plan.stages) {
-    for (const w of stage.windows) {
-      for (const code of w.lawdCds) {
-        if (legacySet.has(code) && w.toYm >= plan.reorgEffectiveYm) return false;
-        if (newSet.has(code) && w.fromYm < plan.reorgEffectiveYm) return false;
-      }
-    }
-  }
-  return true;
+/** 계획에 폐지 구코드가 섞이지 않았는지 검증한다(구코드는 0건을 정상으로 돌려줘 조용히 누락된다). */
+export function assertNoRetiredCodes(plan: IncheonIc1WavePlan): boolean {
+  const retired = new Set<string>(INCHEON_LEGACY_PRE_202607_CODES);
+  return plan.stages.every((stage) => stage.windows.every((w) => w.lawdCds.every((code) => !retired.has(code))));
 }
 
 function finalizePlan(
@@ -325,7 +309,7 @@ export function expandIncheonStageCells(stage: IncheonStagePlan): Array<{ lawdCd
 
 /**
  * 인천 IC1 Surgical Rollback 범위 검증:
- * 인천 11개 현행 코드 + 3개 개편 전 이력 코드만 허용하며, 부산/서울/경기 보호 지역은 거부한다.
+ * 인천 11개 현행 코드만 허용한다(구코드로는 적재한 행이 없다). 부산/서울/경기 보호 지역은 거부한다.
  */
 export function validateIncheonRollbackManifest(manifest: {
   runId: string;
@@ -335,10 +319,7 @@ export function validateIncheonRollbackManifest(manifest: {
   if (!manifest.runId || manifest.runId.trim().length < 6) {
     return { ok: false, reason: 'INVALID_RUN_ID' };
   }
-  const allowed = new Set<string>([
-    ...INCHEON_ALL_11_DISTRICTS,
-    ...INCHEON_LEGACY_PRE_202607_CODES,
-  ]);
+  const allowed = new Set<string>(INCHEON_ALL_11_DISTRICTS);
   if (!allowed.has(manifest.lawdCd)) {
     return { ok: false, reason: `PROTECTED_OR_OUT_OF_INCHEON_DISTRICT:${manifest.lawdCd}` };
   }

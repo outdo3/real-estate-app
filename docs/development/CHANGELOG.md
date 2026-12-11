@@ -1,5 +1,16 @@
 # 이집 개발 변경 기록
 
+## 2026-12-12
+
+### E-JIP INCHEON IC3 — 실데이터 적재 준비 (개발 브랜치, 운영 쓰기 0)
+
+상세: `docs/development/INCHEON_IC3_READINESS_V1.md`
+
+    수정     MOLIT 구코드(28110·28140·28260)는 과거분도 0건 → 신코드 11개로만 수집 · 백석동 검단구 정정
+    연결     G8 분산 락 · sync_task_queue 체크포인트 · 커버리지 · 중앙 쿼터 BACKFILL 예약 · 승인 게이트
+    검증     드라이런 22회 전부 정상 · build 통과 · 신규 테스트 통과 · apply 경로 미실행
+    판정     파일럿 조건부 GO · 전체 적재 NO-GO
+
 ## 2026-09-30
 
 ### E-JIP GYEONGGI8 PRODUCTION PUBLIC ENABLE + FINAL SMOKE V1 — 경기 8구 공개 beta LIVE

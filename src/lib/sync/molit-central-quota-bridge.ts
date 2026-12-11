@@ -33,13 +33,34 @@ export type BeforeHttpRequestResult =
   | { proceed: true; mode: MolitQuotaBridgeMode; token: BridgeReservationToken | null }
   | { proceed: false; mode: MolitQuotaBridgeMode; reason: string };
 
+/**
+ * 백필 CLI 전용 옵션. fetcher는 priority를 'CRON'으로 고정해 넘기므로, 백필 프로세스는 여기서 덮어써야
+ * Cron 예약분(2,000)을 보호받는다. 운영 route는 이 옵션을 쓰지 않는다.
+ */
+export interface MolitQuotaBridgeOptions {
+  priorityOverride?: QuotaPriority;
+  requireProviderResetForBackfill?: boolean;
+  /** 이 프로세스가 보낼 수 있는 HTTP 요청 상한(재시도 포함). */
+  maxRequests?: number;
+}
+
 export class MolitCentralQuotaBridge {
   private activeKeys = new Set<string>();
+  /** 통과시킨 HTTP 요청 수(재시도 포함). */
+  requestCount = 0;
+  /** 마지막으로 요청을 거절한 이유 — 호출부가 "시간 한도"와 "쿼터 거절"을 구분하게 한다. */
+  lastRefusal: string | null = null;
 
   constructor(
     private readonly quotaStore: PrismaMolitQuotaStore | null,
-    private readonly modeProvider: () => MolitQuotaBridgeMode = () => resolveMolitQuotaBridgeMode()
+    private readonly modeProvider: () => MolitQuotaBridgeMode = () => resolveMolitQuotaBridgeMode(),
+    private readonly options: MolitQuotaBridgeOptions = {}
   ) {}
+
+  private refuse(mode: MolitQuotaBridgeMode, reason: string): BeforeHttpRequestResult {
+    this.lastRefusal = reason;
+    return { proceed: false, mode, reason };
+  }
 
   async beforeHttpRequest(params: {
     priority: QuotaPriority;
@@ -52,11 +73,17 @@ export class MolitCentralQuotaBridge {
     const nowMs = params.nowMs ?? Date.now();
     const operationKey: MolitOperationKey = params.operationKey ?? 'GENERAL';
 
+    if (this.options.maxRequests != null && this.requestCount >= this.options.maxRequests) {
+      return this.refuse(mode, 'RUN_CALL_CAP_REACHED');
+    }
+
     if (mode === 'LEGACY') {
+      this.requestCount++;
       return { proceed: true, mode, token: null };
     }
 
     if (mode === 'OBSERVE') {
+      this.requestCount++;
       return {
         proceed: true,
         mode,
@@ -66,24 +93,26 @@ export class MolitCentralQuotaBridge {
 
     // CENTRAL_RESERVE: DB 장애 시에도 fail-closed (예산 확인 없이 HTTP 호출 금지)
     if (!this.quotaStore) {
-      return { proceed: false, mode, reason: 'QUOTA_DB_UNAVAILABLE' };
+      return this.refuse(mode, 'QUOTA_DB_UNAVAILABLE');
     }
 
     if (params.requestKey && this.activeKeys.has(params.requestKey)) {
-      return { proceed: false, mode, reason: 'DUPLICATE_REQUEST_RESERVATION' };
+      return this.refuse(mode, 'DUPLICATE_REQUEST_RESERVATION');
     }
 
     try {
       const res = await this.quotaStore.reserveAtomic({
-        priority: params.priority,
+        priority: this.options.priorityOverride ?? params.priority,
         calls: 1,
         nowMs,
         operationKey,
-        requireProviderResetForBackfill: params.requireProviderResetForBackfill,
+        requireProviderResetForBackfill:
+          this.options.requireProviderResetForBackfill ?? params.requireProviderResetForBackfill,
       });
       if (!res.ok) {
-        return { proceed: false, mode, reason: res.reason };
+        return this.refuse(mode, res.reason);
       }
+      this.requestCount++;
       if (params.requestKey) this.activeKeys.add(params.requestKey);
       return {
         proceed: true,
@@ -91,7 +120,7 @@ export class MolitCentralQuotaBridge {
         token: { kstDate: res.kstDate, operationKey, requestKey: params.requestKey, finalized: false },
       };
     } catch {
-      return { proceed: false, mode, reason: 'QUOTA_DB_ERROR' };
+      return this.refuse(mode, 'QUOTA_DB_ERROR');
     }
   }
 
@@ -161,12 +190,19 @@ export class MolitCentralQuotaBridge {
 }
 
 let defaultBridge: MolitCentralQuotaBridge | null = null;
+let processBridge: MolitCentralQuotaBridge | null = null;
+
+/** 현재 프로세스의 fetcher가 쓸 브리지를 바꾼다(백필 CLI 전용). null이면 환경변수 기반 기본 동작. */
+export function setProcessMolitQuotaBridge(bridge: MolitCentralQuotaBridge | null): void {
+  processBridge = bridge;
+}
 
 /**
  * 런타임 공용 브리지 인스턴스를 반환한다.
  * LEGACY 모드(기본)에서는 Prisma를 초기화하지 않고 0-overhead 통과 객체를 반환한다.
  */
 export async function getDefaultMolitQuotaBridge(): Promise<MolitCentralQuotaBridge> {
+  if (processBridge) return processBridge;
   const mode = resolveMolitQuotaBridgeMode();
   if (mode === 'LEGACY') {
     return new MolitCentralQuotaBridge(null, () => 'LEGACY');

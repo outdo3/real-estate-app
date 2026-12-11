@@ -1,195 +1,151 @@
 /**
- * INCHEON_EXPANSION_IC1_APPLY_V1 — 인천광역시 IC1 실데이터 적재 실행기 (하드 게이트 적용).
+ * INCHEON_EXPANSION_IC3_APPLY_V1 — 인천 실데이터 적재 실행기.
  *
- * 기존 경기도 syncOneSaleCell / syncOneRentCell 엔진을 재사용하며,
- * 체크포인트(tmp/incheon-ic1-apply)는 G7(tmp/gyeonggi-g7-apply)과 완전히 격리된다.
+ * 기본은 계획 출력만 한다(DB 접속 0, API 호출 0). 실제 적재는 --apply와 승인 변수 2개가 모두 필요하다.
  *
- * 실행 차단:
- *   ALLOW_PROD_DB_WRITE=1 및 IC1_WAVE1_APPLY_APPROVED=1 (또는 IC1_WAVE2_APPLY_APPROVED=1)
- *   환경변수가 모두 설정되지 않으면 즉시 BLOCKED_FOR_APPLY로 종료한다.
+ *   npx tsx scripts/incheon-ic1-apply.ts --wave=wave1 --mode=sale --lawd=28177 --from=202611 --to=202611
+ *   (위 명령에 --apply 추가 + ALLOW_PROD_DB_WRITE=1, IC1_WAVE1_APPLY_APPROVED=1)
+ *
+ * 쿼터: 이 프로세스의 모든 MOLIT 요청은 중앙 DB 원장에서 BACKFILL 우선순위로 먼저 예약한다
+ * (Cron 예약분 2,000 보호, 당일 제공자 리셋 미확인 시 거절). 운영 Vercel 환경변수는 건드리지 않는다.
  */
 
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomBytes } from 'crypto';
+import { buildIncheonIc1Wave1Plan, buildIncheonIc1Wave2Plan, expandIncheonStageCells } from '../src/lib/sync/incheon-ic1-plan';
+import { checkIncheonApplyGate, runIncheonBackfill, type IncheonDataset } from '../src/lib/sync/incheon-ic3-runner';
+import { currentCalendarMonth } from '../src/lib/sync/shared';
+import { assertProductionDbAccessAllowed } from './_prod-db-guard';
 
-dotenv.config({ path: path.resolve(__dirname, '../.env'), quiet: true });
-dotenv.config({ path: path.resolve(__dirname, '../.env.local'), override: true, quiet: true });
+const MANIFESTS_DIR = path.resolve(__dirname, '../tmp/incheon-ic1-apply/manifests');
+const DEFAULT_MAX_CALLS = 500;
+const HARD_MAX_CALLS = 3000;
 
-import { PrismaClient } from '@prisma/client';
-import { syncOneSaleCell } from '../src/lib/sync/sale-sync-core';
-import { syncOneRentCell } from '../src/lib/sync/rent-sync-core';
-import {
-  buildIncheonIc1Wave1Plan,
-  buildIncheonIc1Wave2Plan,
-  expandIncheonStageCells,
-} from '../src/lib/sync/incheon-ic1-plan';
-
-const WAVE_ARG = process.argv.find((a) => a.startsWith('--wave='))?.split('=')[1];
-const MODE_ARG = process.argv.find((a) => a.startsWith('--mode='))?.split('=')[1];
-
-const IS_WAVE2 = WAVE_ARG === 'wave2';
-const CURRENT_INCOMPLETE_YM = '202612';
-const STATE_DIR = path.resolve(__dirname, '../tmp/incheon-ic1-apply');
-const CHECKPOINT_PATH = path.join(STATE_DIR, 'checkpoint.json');
-const QUOTA_LEDGER_PATH = path.join(STATE_DIR, 'quota-ledger.json');
-const MANIFESTS_DIR = path.join(STATE_DIR, 'manifests');
-
-interface QuotaLedger {
-  maxTotalCalls: number;
-  totalCallsUsed: number;
-  runs: Array<{
-    runId: string;
-    mode: string;
-    startedAt: string;
-    completedAt?: string;
-    callsUsed: number;
-  }>;
+export interface IncheonApplyArgs {
+  wave: 'wave1' | 'wave2';
+  dataset: IncheonDataset;
+  apply: boolean;
+  retryReview: boolean;
+  maxCalls: number;
+  currentYm: string;
+  cells: Array<{ lawdCd: string; dealYmd: string }>;
 }
 
-interface CheckpointState {
-  completedCells: Record<string, {
-    status: string;
-    inserted: number;
-    updated: number;
-    fetched: number;
-    sourceTotalCount: number | null;
-    runId: string;
-    at: string;
-  }>;
-}
-
-function readJson<T>(filePath: string, fallback: T): T {
-  try {
-    if (fs.existsSync(filePath)) {
-      return JSON.parse(fs.readFileSync(filePath, 'utf8')) as T;
-    }
-  } catch {
-    // ignore parse error and use fallback
+export function parseIncheonApplyArgs(argv: string[], now: Date = new Date()): IncheonApplyArgs {
+  const get = (name: string) => argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1];
+  const wave = get('wave');
+  const mode = get('mode');
+  if (wave !== 'wave1' && wave !== 'wave2') throw new Error('INVALID_WAVE: --wave=wave1 또는 --wave=wave2');
+  if (mode !== 'sale' && mode !== 'rent') throw new Error('INVALID_MODE: --mode=sale 또는 --mode=rent');
+  const maxCalls = get('max-calls') === undefined ? DEFAULT_MAX_CALLS : Number(get('max-calls'));
+  if (!Number.isInteger(maxCalls) || maxCalls < 1 || maxCalls > HARD_MAX_CALLS) {
+    throw new Error(`INVALID_MAX_CALLS: 1~${HARD_MAX_CALLS}`);
   }
-  return fallback;
-}
 
-function writeJson(filePath: string, data: unknown): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+  // KST 달력 월.
+  const currentYm = currentCalendarMonth(new Date(now.getTime() + 9 * 60 * 60 * 1000));
+  const build = wave === 'wave1' ? buildIncheonIc1Wave1Plan : buildIncheonIc1Wave2Plan;
+  const plan = build({ asOfYm: currentYm });
+  const lawd = get('lawd');
+  const from = get('from');
+  const to = get('to');
+  for (const ym of [from, to]) {
+    if (ym !== undefined && !/^\d{6}$/.test(ym)) throw new Error('INVALID_MONTH: --from/--to는 YYYYMM');
+  }
+  const cells = expandIncheonStageCells(plan.stages[mode === 'sale' ? 0 : 1])
+    .filter((c) => (!lawd || c.lawdCd === lawd) && (!from || c.dealYmd >= from) && (!to || c.dealYmd <= to))
+    // 최신 월부터 — 중간에 멈춰도 최근 거래가 먼저 확보된다.
+    .sort((a, b) => b.dealYmd.localeCompare(a.dealYmd) || a.lawdCd.localeCompare(b.lawdCd));
+  if (cells.length === 0) throw new Error('EMPTY_SELECTION: 선택한 wave에 해당하는 셀이 없습니다');
+
+  return {
+    wave,
+    dataset: mode === 'sale' ? 'SALE' : 'RENT',
+    apply: argv.includes('--apply'),
+    retryReview: argv.includes('--retry-review'),
+    maxCalls,
+    currentYm,
+    cells,
+  };
 }
 
 async function main() {
-  const approved =
-    process.env.ALLOW_PROD_DB_WRITE === '1' &&
-    (IS_WAVE2
-      ? process.env.IC1_WAVE2_APPLY_APPROVED === '1'
-      : process.env.IC1_WAVE1_APPLY_APPROVED === '1');
-
-  if (!approved) {
-    throw new Error(
-      'BLOCKED_FOR_APPLY: 인천 IC1 운영 DB 적재는 사용자 승인(ALLOW_PROD_DB_WRITE=1 & IC1_WAVE*_APPLY_APPROVED=1) 없이 실행할 수 없습니다.'
-    );
+  const args = parseIncheonApplyArgs(process.argv.slice(2));
+  const summary = { wave: args.wave, dataset: args.dataset, cells: args.cells.length, maxCalls: args.maxCalls, currentYm: args.currentYm };
+  if (!args.apply) {
+    console.log(JSON.stringify({ mode: 'PLAN_ONLY', ...summary, first: args.cells.slice(0, 5) }, null, 2));
+    return;
   }
 
-  if (MODE_ARG !== 'sale' && MODE_ARG !== 'rent') {
-    throw new Error('INVALID_MODE: --mode=sale 또는 --mode=rent 를 지정해야 합니다.');
-  }
+  // 승인 변수는 dotenv 로드 **전**에 본다 — .env 파일에 적힌 값으로는 승인되지 않는다.
+  const gate = checkIncheonApplyGate({ apply: args.apply, wave: args.wave, env: { ...process.env } });
+  if (!gate.ok) throw new Error(gate.reason);
 
-  const plan = IS_WAVE2 ? buildIncheonIc1Wave2Plan() : buildIncheonIc1Wave1Plan();
-  const stage = MODE_ARG === 'sale' ? plan.stages[0] : plan.stages[1];
-  const cells = expandIncheonStageCells(stage);
+  dotenv.config({ path: path.resolve(__dirname, '../.env'), quiet: true });
+  dotenv.config({ path: path.resolve(__dirname, '../.env.local'), override: true, quiet: true });
+  assertProductionDbAccessAllowed('BACKFILL', 'incheon-ic1-apply');
 
-  const defaultMaxCalls = IS_WAVE2 ? 1000 : 2300;
-  const ledger = readJson<QuotaLedger>(QUOTA_LEDGER_PATH, {
-    maxTotalCalls: defaultMaxCalls,
-    totalCallsUsed: 0,
-    runs: [],
+  const { prisma } = await import('../src/lib/prisma');
+  const { syncOneSaleCell } = await import('../src/lib/sync/sale-sync-core');
+  const { syncOneRentCell } = await import('../src/lib/sync/rent-sync-core');
+  const { recordCoverageCells } = await import('../src/lib/sync-coverage');
+  const { PrismaDistributedLockStore, PrismaMolitQuotaStore, PrismaSyncTaskQueue } = await import('../src/lib/sync/national-prisma-stores');
+  const { MolitCentralQuotaBridge, setProcessMolitQuotaBridge } = await import('../src/lib/sync/molit-central-quota-bridge');
+
+  const quotaStore = new PrismaMolitQuotaStore(prisma);
+  const bridge = new MolitCentralQuotaBridge(quotaStore, () => 'CENTRAL_RESERVE', {
+    priorityOverride: 'BACKFILL',
+    requireProviderResetForBackfill: true,
+    maxRequests: args.maxCalls,
   });
-  const checkpoint = readJson<CheckpointState>(CHECKPOINT_PATH, { completedCells: {} });
+  setProcessMolitQuotaBridge(bridge);
 
-  const runId = `ic1-${IS_WAVE2 ? 'w2' : 'w1'}-${MODE_ARG}-${Date.now()}-${randomBytes(3).toString('hex')}`;
+  const lockStore = new PrismaDistributedLockStore(prisma);
+  const queue = new PrismaSyncTaskQueue(prisma, lockStore, quotaStore);
+  const runId = `ic3-${args.wave}-${args.dataset.toLowerCase()}-${Date.now()}-${randomBytes(3).toString('hex')}`;
   const startedAt = new Date().toISOString();
-  const runEntry: QuotaLedger['runs'][number] = {
-    runId,
-    mode: `${IS_WAVE2 ? 'wave2' : 'wave1'}-${MODE_ARG}`,
-    startedAt,
-    callsUsed: 0,
-  };
-  ledger.runs.push(runEntry);
-
-  const prisma = new PrismaClient();
-  const manifestCells: Array<{ lawdCd: string; dealYmd: string; status: string; inserted: number; updated: number }> = [];
-  const noopLog = () => {};
+  const log = (line: string) => console.log(line);
 
   try {
-    for (const { lawdCd, dealYmd } of cells) {
-      const cellKey = `${MODE_ARG.toUpperCase()}:${lawdCd}:${dealYmd}`;
-      if (checkpoint.completedCells[cellKey]?.status === 'COMPLETE') {
-        continue;
+    const result = await runIncheonBackfill(
+      { dataset: args.dataset, cells: args.cells, currentYm: args.currentYm, runId, retryReview: args.retryReview },
+      {
+        lockStore,
+        checkpoints: {
+          get: (taskKey) => prisma.syncTaskQueue.findUnique({ where: { taskKey }, select: { status: true, retryCount: true, maxRetries: true } }),
+          enqueue: (i) => queue.enqueue(i),
+          completeWithFencing: (p) => queue.completeWithFencing(p),
+          failWithBackoff: (p) => queue.failWithBackoff(p),
+        },
+        syncCell: (lawdCd, dealYmd) =>
+          args.dataset === 'SALE'
+            ? syncOneSaleCell(lawdCd, dealYmd, 'apply', log)
+            : syncOneRentCell(lawdCd, dealYmd, 'apply', [], log),
+        recordCoverage: recordCoverageCells,
+        quotaRefusal: () => bridge.lastRefusal,
+        now: () => Date.now(),
+        log,
       }
-      if (ledger.totalCallsUsed >= ledger.maxTotalCalls) {
-        console.log(JSON.stringify({ stoppedReason: 'IC1_QUOTA_CAP_REACHED', totalCallsUsed: ledger.totalCallsUsed }));
-        break;
-      }
-
-      const res =
-        MODE_ARG === 'sale'
-          ? await syncOneSaleCell(lawdCd, dealYmd, 'apply', noopLog)
-          : await syncOneRentCell(lawdCd, dealYmd, 'apply', [], noopLog);
-
-      if (dealYmd === CURRENT_INCOMPLETE_YM) {
-        await prisma.syncCoverageCell.updateMany({
-          where: {
-            dataset: MODE_ARG === 'sale' ? 'SALE' : 'RENT',
-            lawdCd,
-            dealYmd,
-            status: 'COMPLETE',
-          },
-          data: { status: 'PARTIAL' },
-        });
-      }
-
-      const callsThisCell = Math.max(1, Math.ceil((res.fetched ?? 0) / 1000));
-      ledger.totalCallsUsed += callsThisCell;
-      runEntry.callsUsed += callsThisCell;
-
-      checkpoint.completedCells[cellKey] = {
-        status: res.status,
-        inserted: res.inserted ?? 0,
-        updated: res.updated ?? 0,
-        fetched: res.fetched ?? 0,
-        sourceTotalCount: res.sourceTotalCount ?? null,
-        runId,
-        at: new Date().toISOString(),
-      };
-      manifestCells.push({
-        lawdCd,
-        dealYmd,
-        status: res.status,
-        inserted: res.inserted ?? 0,
-        updated: res.updated ?? 0,
-      });
-
-      writeJson(CHECKPOINT_PATH, checkpoint);
-      writeJson(QUOTA_LEDGER_PATH, ledger);
-    }
+    );
+    fs.mkdirSync(MANIFESTS_DIR, { recursive: true });
+    fs.writeFileSync(
+      path.join(MANIFESTS_DIR, `${runId}.json`),
+      JSON.stringify({ ...summary, startedAt, completedAt: new Date().toISOString(), httpRequests: bridge.requestCount, ...result }, null, 2),
+      'utf8'
+    );
+    console.log(JSON.stringify({ runId, stopReason: result.stopReason, processed: result.processed.length, httpRequests: bridge.requestCount, coverageRecorded: result.coverageRecorded }));
+    if (result.stopReason) process.exitCode = 2;
   } finally {
-    runEntry.completedAt = new Date().toISOString();
-    writeJson(QUOTA_LEDGER_PATH, ledger);
-    writeJson(path.join(MANIFESTS_DIR, `${runId}.json`), {
-      runId,
-      wave: IS_WAVE2 ? 'wave2' : 'wave1',
-      mode: MODE_ARG,
-      startedAt,
-      completedAt: runEntry.completedAt,
-      callsUsed: runEntry.callsUsed,
-      cells: manifestCells,
-    });
+    setProcessMolitQuotaBridge(null);
     await prisma.$disconnect();
   }
 }
 
 if (require.main === module) {
   main().catch((err) => {
-    console.error(err);
+    console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   });
 }
