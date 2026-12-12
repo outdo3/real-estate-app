@@ -85,3 +85,15 @@ $env:ALLOW_PROD_DB_WRITE='1'; $env:IC1_WAVE1_APPLY_APPROVED='1'; npx tsx scripts
 ## 다음 STEP
 
 파일럿 승인 → 결과 검증 → Wave 1 → Wave 2 → 마스터/좌표 → Cron → 공개 검토.
+
+## 파일럿 실행 결과 (2026-12-12 11:08 KST) — PILOT_PASS
+
+- 셀: 미추홀구 `28177` / `202611` / 아파트 매매, 1셀. 실행기 `scripts/incheon-ic1-apply.ts` (G8.6 반영 `b7166c1`).
+- 신규 거래 202건(취소 3건 포함, 층·aptSeq 누락 0, 100개 단지). 소스 totalCount 202 = fetched 202.
+- MOLIT HTTP 2회: 제공자 값 갱신 표본 1(중앙 예약 BACKFILL) + 셀 1. 상한 5회.
+- 원장: `APT_SALE` consumed 993→995, 제공자 잔여 2,538→8,962(최신 응답 반영), 전체 원장 `backfill_calls_used` 0→2, 보호 예산 2,000 위 여유 6,963.
+- 커버리지 `COMPLETE` 1행, 작업 큐 `SALE:28177:202611` `COMPLETE`, 락 0, 자연키 중복 0, 마스터 생성 0.
+- 롤백 대상: `tmp/incheon-ic1-apply/manifests/ic3-wave1-sale-1797041287430-d24bd2.json` + `.row-ids.json`(id 5448512~5448713, 202건). 삭제는 하지 않았다.
+- 재실행: 처리 0셀, HTTP 0회, 거래·커버리지·큐·원장 변화 0.
+- 부산·서울·경기 거래 수 변화 0, 검색 API 정상, Cron 23개 무변경.
+- 한계: 인천 단지 마스터가 없어 검색에 나오지 않는다(미추홀 검색 결과 0). 거래 행 INSERT 시 락 소유권 재검증은 여전히 없다.

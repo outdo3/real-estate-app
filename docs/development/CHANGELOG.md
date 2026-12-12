@@ -2,6 +2,14 @@
 
 ## 2026-12-12
 
+### E-JIP INCHEON IC3 PILOT — 인천 최초 실거래 1셀 적재 PASS (운영 DB, 1셀)
+
+상세: `docs/development/INCHEON_IC3_READINESS_V1.md`
+
+    적재     28177 / 202611 / 매매 202건 · MOLIT 2회 · 중복 0 · 재실행 0
+    검증     커버리지·큐 COMPLETE · 락 0 · 타 지역 변화 0 · 원장 APT_SALE 잔여 8,962 회복
+    범위     Wave 1 전체·Wave 2·전월세 미실행 (별도 승인)
+
 ### E-JIP G8.6 — MOLIT 원장·제공자 불일치 조사와 통제 (개발 브랜치, 운영 변경 0)
 
 상세: `docs/development/G8_6_MOLIT_QUOTA_DRIFT_V1.md`
