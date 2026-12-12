@@ -2,6 +2,15 @@
 
 ## 2026-12-12
 
+### E-JIP G8.6 PRODUCTION 배포 기록 + Preview DB 복구 (STEP 5·5.1)
+
+상세: `docs/development/G8_6_MOLIT_QUOTA_DRIFT_V1.md`
+
+    배포     main 6b24276 -> 09dce6c · dpl_H9xKUXtaq9TScRcX84SJhWvVuxVy · 롤백 dpl_J4md3k7wfQwGhDTWwB3D8gbni1eR
+    조건     사전 검증 4(Preview 스모크) 미충족 — Preview DB 환경 문제, 로컬 대체 검증 후 병합(기록)
+    Preview  기본 PREVIEW_DATABASE_URL이 없는 역할(sellflow_preview_reader)을 가리킴 -> 브랜치 변수(ejip_preview_ro) 이관으로 복구
+    Cron     배포 후 첫 자동 수집 검증은 아직 미완료(2026-12-13) · 읽기 전용 검증 스크립트 준비
+
 ### E-JIP INCHEON IC4 — G8.6 배포 준비 · 마스터 준비 · Wave 1 계획 (개발 브랜치, 운영 변경 0)
 
 상세: `docs/development/INCHEON_IC4_READINESS_V1.md`
