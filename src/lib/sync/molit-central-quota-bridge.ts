@@ -13,9 +13,32 @@ import type { QuotaPriority } from './national-quota-manager';
 
 export type MolitQuotaBridgeMode = 'LEGACY' | 'OBSERVE' | 'CENTRAL_RESERVE';
 
+/**
+ * G8.6 — Vercel Preview는 운영과 같은 MOLIT 키를 받지만 브리지 모드는 Production에만 설정돼 있다(LEGACY).
+ * 그러면 Preview의 라이브 조회는 중앙 원장에 남지 않고 운영 일일 한도만 소비한다.
+ * 계측되지 않는 Preview 호출은 기본 차단하고, 의도한 QA만 MOLIT_PREVIEW_LIVE_ALLOWED=1 로 연다.
+ * (Production·로컬 CLI·테스트는 영향 없음 — VERCEL_ENV가 'preview'일 때만 해당)
+ */
+let warnedBadMode = false;
+
+export function isUnmeteredPreview(env: Record<string, string | undefined> = process.env): boolean {
+  return env.VERCEL_ENV === 'preview' && env.MOLIT_PREVIEW_LIVE_ALLOWED !== '1';
+}
+
+/** 값이 있는데 인식되지 않는 모드(오타 등)면 그 값을 돌려준다. 조용히 LEGACY로 떨어지는 것을 드러내기 위함. */
+export function unrecognizedBridgeMode(env: Record<string, string | undefined> = process.env): string | null {
+  const raw = (env.MOLIT_QUOTA_BRIDGE_MODE ?? '').trim().toUpperCase();
+  return raw === '' || raw === 'LEGACY' || raw === 'OBSERVE' || raw === 'CENTRAL_RESERVE' ? null : raw;
+}
+
 export function resolveMolitQuotaBridgeMode(
   env: Record<string, string | undefined> = process.env
 ): MolitQuotaBridgeMode {
+  const bad = unrecognizedBridgeMode(env);
+  if (bad && !warnedBadMode) {
+    warnedBadMode = true;
+    console.warn(`[molit-bridge] MOLIT_QUOTA_BRIDGE_MODE="${bad}" 는 알 수 없는 값이라 LEGACY(무계측)로 동작한다`);
+  }
   const raw = (env.MOLIT_QUOTA_BRIDGE_MODE ?? '').trim().toUpperCase();
   if (raw === 'OBSERVE') return 'OBSERVE';
   if (raw === 'CENTRAL_RESERVE') return 'CENTRAL_RESERVE';
@@ -42,6 +65,8 @@ export interface MolitQuotaBridgeOptions {
   requireProviderResetForBackfill?: boolean;
   /** 이 프로세스가 보낼 수 있는 HTTP 요청 상한(재시도 포함). */
   maxRequests?: number;
+  /** 테스트용 환경 주입. 기본 process.env. */
+  env?: Record<string, string | undefined>;
 }
 
 export class MolitCentralQuotaBridge {
@@ -78,6 +103,9 @@ export class MolitCentralQuotaBridge {
     }
 
     if (mode === 'LEGACY') {
+      if (isUnmeteredPreview(this.options.env ?? process.env)) {
+        return this.refuse(mode, 'UNMETERED_PREVIEW_BLOCKED');
+      }
       this.requestCount++;
       return { proceed: true, mode, token: null };
     }

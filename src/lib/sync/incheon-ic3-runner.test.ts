@@ -174,3 +174,73 @@ test('IC3 CLI: 기본은 계획만이며 월·지역 필터, wave 범위, 호출
   assert.throws(() => parseIncheonApplyArgs(['--wave=wave1', '--mode=sale', '--lawd=28275'], now), /EMPTY_SELECTION/);
   assert.throws(() => parseIncheonApplyArgs(['--wave=wave1', '--mode=sale', '--max-calls=9000'], now), /INVALID_MAX_CALLS/);
 });
+
+import { isUnmeteredPreview, unrecognizedBridgeMode } from './molit-central-quota-bridge';
+import type { OperationLedgerSnapshot } from './molit-quota-drift';
+
+const NOW_MS = 1_000_000;
+function ledger(over: Partial<OperationLedgerSnapshot> = {}): OperationLedgerSnapshot {
+  return {
+    kstDate: '2026-12-12', operationKey: 'APT_SALE', dailyLimit: 10_000, cronReserve: 2_000, reservedCalls: 0,
+    consumedCalls: 993, uncertainCalls: 0, providerRemaining: 2_538, providerReportedAtMs: NOW_MS - 60_000,
+    providerResetConfirmed: true, ...over,
+  };
+}
+
+test('G8.6 사전 점검: 여유가 있으면 통과하고, 막히면 셀을 하나도 호출하지 않는다', async () => {
+  const ok = harness({ quota: { snapshot: async () => ledger(), plannedCalls: 5 } });
+  const passed = await runIncheonBackfill({ ...input, cells: [cells[1]] }, ok.deps);
+  assert.equal(passed.quotaHealth?.ok, true);
+  assert.equal(ok.calls.length, 1);
+
+  const low = harness({ quota: { snapshot: async () => ledger({ providerRemaining: 2_100 }), plannedCalls: 5 } });
+  const blocked = await runIncheonBackfill({ ...input, cells }, low.deps);
+  assert.equal(blocked.stopReason, 'PREFLIGHT_BLOCKED:LOW_HEADROOM');
+  assert.equal(low.calls.length, 0);
+  assert.equal(low.tasks.size, 0);
+});
+
+test('G8.6 사전 점검: 제공자 값이 오래됐으면 표본 1건으로 새로 받은 뒤 다시 판정한다(한 번만)', async () => {
+  let fresh = false;
+  let refreshes = 0;
+  const h = harness({
+    quota: {
+      snapshot: async () => ledger({ providerReportedAtMs: fresh ? NOW_MS - 1_000 : NOW_MS - 3_600_000 }),
+      refresh: async () => { refreshes++; fresh = true; },
+      plannedCalls: 5,
+    },
+  });
+  const res = await runIncheonBackfill({ ...input, cells: [cells[1]] }, h.deps);
+  assert.equal(refreshes, 1);
+  assert.equal(res.stopReason, null);
+
+  const stuck = harness({ quota: { snapshot: async () => ledger({ providerReportedAtMs: NOW_MS - 3_600_000 }), refresh: async () => { refreshes++; }, plannedCalls: 5 } });
+  const blocked = await runIncheonBackfill({ ...input, cells }, stuck.deps);
+  assert.equal(refreshes, 2);
+  assert.equal(blocked.stopReason, 'PREFLIGHT_BLOCKED:PROVIDER_STALE');
+  assert.equal(stuck.calls.length, 0);
+});
+
+test('G8.6 브리지: 계측 안 되는 Preview만 막고 Production·로컬·명시 허용은 그대로다', async () => {
+  assert.equal(isUnmeteredPreview({ VERCEL_ENV: 'preview' }), true);
+  assert.equal(isUnmeteredPreview({ VERCEL_ENV: 'preview', MOLIT_PREVIEW_LIVE_ALLOWED: '1' }), false);
+  assert.equal(isUnmeteredPreview({ VERCEL_ENV: 'production' }), false);
+  assert.equal(isUnmeteredPreview({}), false);
+
+  const preview = new MolitCentralQuotaBridge(null, () => 'LEGACY', { env: { VERCEL_ENV: 'preview' } });
+  const refused = await preview.beforeHttpRequest({ priority: 'CRON', operationKey: 'APT_SALE' });
+  assert.equal(refused.proceed, false);
+  assert.equal(preview.lastRefusal, 'UNMETERED_PREVIEW_BLOCKED');
+  assert.equal(preview.requestCount, 0);
+
+  const prod = new MolitCentralQuotaBridge(null, () => 'LEGACY', { env: { VERCEL_ENV: 'production' } });
+  assert.equal((await prod.beforeHttpRequest({ priority: 'CRON' })).proceed, true);
+  const local = new MolitCentralQuotaBridge(null, () => 'LEGACY', { env: {} });
+  assert.equal((await local.beforeHttpRequest({ priority: 'CRON' })).proceed, true);
+});
+
+test('G8.6 브리지: 알 수 없는 모드 값은 조용히 넘어가지 않고 드러난다', () => {
+  assert.equal(unrecognizedBridgeMode({ MOLIT_QUOTA_BRIDGE_MODE: 'OBSERV' }), 'OBSERV');
+  assert.equal(unrecognizedBridgeMode({ MOLIT_QUOTA_BRIDGE_MODE: 'observe' }), null);
+  assert.equal(unrecognizedBridgeMode({}), null);
+});

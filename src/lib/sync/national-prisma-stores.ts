@@ -19,6 +19,7 @@ import {
 import { CRON_MOLIT_QUOTA_RESERVE, kstDateOf } from './molit-quota-guard';
 import type { QuotaPriority } from './national-quota-manager';
 import type { SyncTaskCheckpoint, SyncTaskDataset, SyncTaskStatus } from './national-sync-queue';
+import { nextOperationProviderRemaining, type OperationLedgerSnapshot } from './molit-quota-drift';
 
 export type PrismaClientLike = Pick<
   PrismaClient,
@@ -176,6 +177,26 @@ export class PrismaMolitQuotaStore {
     private readonly dailyLimit: number = 10_000,
     private readonly cronReserve: number = CRON_MOLIT_QUOTA_RESERVE
   ) {}
+
+  /** 읽기 전용 — 당일 오퍼레이션 원장 한 줄. 없으면 null(행을 만들지 않는다). */
+  async readOperationSnapshot(kstDate: string, operationKey: MolitOperationKey): Promise<OperationLedgerSnapshot | null> {
+    const row = await this.prisma.dailyMolitOperationQuotaLedger.findUnique({
+      where: { daily_molit_op_quota_key: { kstDate, operationKey } },
+    });
+    if (!row) return null;
+    return {
+      kstDate: row.kstDate,
+      operationKey: row.operationKey,
+      dailyLimit: row.dailyLimit,
+      cronReserve: row.cronReserve,
+      reservedCalls: row.reservedCalls,
+      consumedCalls: row.consumedCalls,
+      uncertainCalls: row.uncertainCalls,
+      providerRemaining: row.providerReportedRemaining,
+      providerReportedAtMs: row.providerReportedAt ? row.providerReportedAt.getTime() : null,
+      providerResetConfirmed: row.providerResetConfirmed,
+    };
+  }
 
   async reserveAtomic(params: {
     priority: QuotaPriority;
@@ -404,14 +425,10 @@ export class PrismaMolitQuotaStore {
       });
       if (opLedger) {
         const opRelease = Math.min(opLedger.reservedCalls, calls);
-        const isFreshTimestamp =
-          !opLedger.providerReportedAt || params.nowMs >= opLedger.providerReportedAt.getTime();
-        const shouldUpdateOpRemaining = parsedRemaining != null && isFreshTimestamp;
-        const nextOpRemaining = shouldUpdateOpRemaining
-          ? opLedger.providerReportedRemaining != null
-            ? Math.min(opLedger.providerReportedRemaining, parsedRemaining!)
-            : parsedRemaining!
-          : undefined;
+        const nextOpRemaining = nextOperationProviderRemaining(
+          { reportedAtMs: opLedger.providerReportedAt ? opLedger.providerReportedAt.getTime() : null },
+          { remaining: parsedRemaining, nowMs: params.nowMs }
+        );
 
         await tx.dailyMolitOperationQuotaLedger.update({
           where: { daily_molit_op_quota_key: { kstDate: params.kstDate, operationKey } },

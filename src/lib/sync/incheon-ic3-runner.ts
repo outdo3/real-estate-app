@@ -18,6 +18,7 @@ import type { NationalSyncRegionEntry } from './national-region-registry';
 import type { SyncTaskCheckpoint } from './national-sync-queue';
 import { isVerifiedCellStatus } from '../rent-verified-range';
 import { coverageRecordOf, persistCellCoverage, type CellReport, type RecordCoverageFn } from './shared';
+import { assessMolitQuotaHealth, type OperationLedgerSnapshot, type QuotaHealth } from './molit-quota-drift';
 
 export type IncheonDataset = 'SALE' | 'RENT';
 export type IncheonWave = 'wave1' | 'wave2';
@@ -96,7 +97,18 @@ export interface IncheonCheckpointStore {
   }): Promise<void>;
 }
 
+/** 실행 전 중앙 원장·제공자 잔여량 점검. 막히면 셀을 하나도 처리하지 않는다. */
+export interface IncheonQuotaPreflight {
+  snapshot: () => Promise<OperationLedgerSnapshot | null>;
+  /** 제공자 값이 오래됐을 때 호출 1건으로 새 값을 받아 온다(중앙 예약을 거치므로 호출 상한에 포함). */
+  refresh?: () => Promise<void>;
+  plannedCalls: number;
+  safetyMargin?: number;
+  maxProviderAgeMs?: number;
+}
+
 export interface IncheonRunnerDeps {
+  quota?: IncheonQuotaPreflight;
   lockStore: DistributedLockStore;
   checkpoints: IncheonCheckpointStore;
   syncCell: (lawdCd: string, dealYmd: string) => Promise<CellReport>;
@@ -127,6 +139,7 @@ export interface IncheonRunResult {
   skippedLocked: number;
   skippedRetryExhausted: number;
   coverageRecorded: number;
+  quotaHealth: QuotaHealth | null;
 }
 
 export async function runIncheonBackfill(input: IncheonRunInput, deps: IncheonRunnerDeps): Promise<IncheonRunResult> {
@@ -149,8 +162,30 @@ export async function runIncheonBackfill(input: IncheonRunInput, deps: IncheonRu
     skippedLocked: 0,
     skippedRetryExhausted: 0,
     coverageRecorded: 0,
+    quotaHealth: null,
   };
   let consecutiveErrors = 0;
+
+  if (deps.quota) {
+    const assess = async () =>
+      assessMolitQuotaHealth({
+        snapshot: await deps.quota!.snapshot(),
+        nowMs: deps.now(),
+        plannedCalls: deps.quota!.plannedCalls,
+        safetyMargin: deps.quota!.safetyMargin,
+        maxProviderAgeMs: deps.quota!.maxProviderAgeMs,
+      });
+    let health = await assess();
+    if (!health.ok && health.reasons.length === 1 && health.reasons[0] === 'PROVIDER_STALE' && deps.quota.refresh) {
+      await deps.quota.refresh();
+      health = await assess();
+    }
+    result.quotaHealth = health;
+    if (!health.ok) {
+      result.stopReason = `PREFLIGHT_BLOCKED:${health.reasons.join(',')}`;
+      return result;
+    }
+  }
 
   for (const { lawdCd, dealYmd } of input.cells) {
     const taskKey = `${input.dataset}:${lawdCd}:${dealYmd}`;

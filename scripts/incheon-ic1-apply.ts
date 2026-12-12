@@ -102,6 +102,10 @@ async function main() {
   });
   setProcessMolitQuotaBridge(bridge);
 
+  const { kstDateOf } = await import('../src/lib/sync/molit-quota-guard');
+  const { fetchSaleRegionMonth } = await import('./sale-molit-fetch');
+  const { fetchRentRegionMonth } = await import('./rent-trade-history/rent-molit-fetch');
+  const operationKey = args.dataset === 'SALE' ? 'APT_SALE' : 'APT_RENT';
   const lockStore = new PrismaDistributedLockStore(prisma);
   const queue = new PrismaSyncTaskQueue(prisma, lockStore, quotaStore);
   const runId = `ic3-${args.wave}-${args.dataset.toLowerCase()}-${Date.now()}-${randomBytes(3).toString('hex')}`;
@@ -112,6 +116,16 @@ async function main() {
     const result = await runIncheonBackfill(
       { dataset: args.dataset, cells: args.cells, currentYm: args.currentYm, runId, retryReview: args.retryReview },
       {
+        quota: {
+          snapshot: () => quotaStore.readOperationSnapshot(kstDateOf(Date.now()), operationKey),
+          // 옹진군(28720)의 이번 달은 빈 응답이라 데이터를 만지지 않고 헤더만 새로 받는다.
+          refresh: async () => {
+            const ym = args.currentYm;
+            if (args.dataset === 'SALE') await fetchSaleRegionMonth('28720', ym);
+            else await fetchRentRegionMonth('28720', ym);
+          },
+          plannedCalls: args.maxCalls,
+        },
         lockStore,
         checkpoints: {
           get: (taskKey) => prisma.syncTaskQueue.findUnique({ where: { taskKey }, select: { status: true, retryCount: true, maxRetries: true } }),
@@ -135,7 +149,7 @@ async function main() {
       JSON.stringify({ ...summary, startedAt, completedAt: new Date().toISOString(), httpRequests: bridge.requestCount, ...result }, null, 2),
       'utf8'
     );
-    console.log(JSON.stringify({ runId, stopReason: result.stopReason, processed: result.processed.length, httpRequests: bridge.requestCount, coverageRecorded: result.coverageRecorded }));
+    console.log(JSON.stringify({ runId, stopReason: result.stopReason, processed: result.processed.length, httpRequests: bridge.requestCount, coverageRecorded: result.coverageRecorded, quotaHealth: result.quotaHealth }));
     if (result.stopReason) process.exitCode = 2;
   } finally {
     setProcessMolitQuotaBridge(null);
