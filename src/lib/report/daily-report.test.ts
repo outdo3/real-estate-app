@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DAILY_SUPPORTED_FROM_KST,
+  BACKFILL_POPULATION_EXCLUDED_LAWD_CODES,
+  isBackfillPopulationLawdCd,
   KST_OFFSET_MINUTES,
   MAX_LEGITIMATE_DISTINCT_MONTHS,
   SYNC_BOUNDS,
@@ -238,4 +240,23 @@ test('대표 거래 정렬은 결정론적이다', () => {
 
 test('결정론적이다', () => {
   assert.equal(JSON.stringify(buildDailyReport(base())), JSON.stringify(buildDailyReport(base())));
+});
+
+test('INCHEON_IC4 백필 모집단: 인천 지역 백필만 빼고 부산·서울·경기·미상 지역은 그대로 센다', () => {
+  assert.equal(BACKFILL_POPULATION_EXCLUDED_LAWD_CODES.length, 11);
+  assert.ok(BACKFILL_POPULATION_EXCLUDED_LAWD_CODES.every((c) => c.startsWith('28')));
+  for (const incheon of ['28177', '28125', '28290', '28720']) assert.equal(isBackfillPopulationLawdCd(incheon), false);
+  // 개편 전 구코드는 적재한 적이 없으므로 제외 대상이 아니다(조용히 숨기지 않는다)
+  for (const other of ['26350', '26110', '11680', '41135', '28260', '99999', '']) assert.equal(isBackfillPopulationLawdCd(other), true);
+});
+
+test('INCHEON_IC4: 인천 과거 이력 적재일에도 인천을 뺀 모집단이면 부산 리포트를 백필로 보류하지 않는다', () => {
+  // 인천 전체 이력(2006~)이 들어온 날의 관측 요약 — 제외 전이면 TOO_MANY_MONTHS
+  const withIncheon = { totalRows: 60_000, distinctDealYmd: 250, minDealDate: '2006-01-01' };
+  assert.equal(detectBackfill(withIncheon, '2026-12-13').suspected, true);
+  // 같은 날 부산 정기 수집분만 남은 모집단(최근 몇 달)
+  const withoutIncheon = { totalRows: 480, distinctDealYmd: 3, minDealDate: '2026-09-02' };
+  assert.equal(detectBackfill(withoutIncheon, '2026-12-13').suspected, false);
+  // 부산·서울 등이 같은 날 과거 이력을 넣으면 여전히 보류한다(보호 유지)
+  assert.equal(detectBackfill({ totalRows: 20_000, distinctDealYmd: 200, minDealDate: '2008-01-01' }, '2026-12-13').suspected, true);
 });

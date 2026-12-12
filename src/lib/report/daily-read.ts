@@ -13,6 +13,7 @@
 import { prisma } from '@/lib/prisma';
 import { BUSAN_CURRENT_LAWD_CODES } from './region-scope';
 import {
+  BACKFILL_POPULATION_EXCLUDED_LAWD_CODES,
   detectBackfill,
   isValidYmd,
   observationWindowKst,
@@ -54,6 +55,9 @@ interface RawDayAggregate {
   months: bigint;
   min_deal: Date | null;
   max_deal: Date | null;
+  pop_total: bigint;
+  pop_months: bigint;
+  pop_min_deal: Date | null;
   busan: bigint;
   valid: bigint;
   valid_min: Date | null;
@@ -84,6 +88,7 @@ export async function readDailyReport(
   const window = observationWindowKst(dateKst);
   const today = todayKst(now);
   const codes = [...BUSAN_CURRENT_LAWD_CODES];
+  const excluded = [...BACKFILL_POPULATION_EXCLUDED_LAWD_CODES];
 
   // ── §20 성능: 관측창 질의는 **풀스캔이다** ────────────────────────────────
   // apartment_trade_histories에는 created_at 인덱스가 없다(855k행 / 472MB).
@@ -98,6 +103,9 @@ export async function readDailyReport(
            COUNT(DISTINCT deal_ymd)::bigint AS months,
            MIN(deal_date) AS min_deal,
            MAX(deal_date) AS max_deal,
+           COUNT(*) FILTER (WHERE NOT (lawd_cd = ANY(${excluded})))::bigint AS pop_total,
+           COUNT(DISTINCT deal_ymd) FILTER (WHERE NOT (lawd_cd = ANY(${excluded})))::bigint AS pop_months,
+           MIN(deal_date) FILTER (WHERE NOT (lawd_cd = ANY(${excluded}))) AS pop_min_deal,
            COUNT(*) FILTER (WHERE lawd_cd = ANY(${codes}))::bigint AS busan,
            COUNT(*) FILTER (WHERE lawd_cd = ANY(${codes}) AND deal_canceled = false)::bigint AS valid,
            MIN(deal_date) FILTER (WHERE lawd_cd = ANY(${codes}) AND deal_canceled = false) AS valid_min,
@@ -113,10 +121,11 @@ export async function readDailyReport(
   const busanScopedRows = Number(agg?.busan ?? 0);
   const validRowCount = Number(agg?.valid ?? 0);
   const minDealDate = agg?.min_deal ? ymd(agg.min_deal) : null;
+  // INCHEON_IC4 — 백필 판정은 승인된 지역 백필(인천) 적재분을 뺀 모집단으로 한다. 진단 수치(raw·minDealDate)는 그대로 전체다.
   const summary: DayObservationSummary = {
-    totalRows: rawObservedRows,
-    distinctDealYmd: Number(agg?.months ?? 0),
-    minDealDate,
+    totalRows: Number(agg?.pop_total ?? 0),
+    distinctDealYmd: Number(agg?.pop_months ?? 0),
+    minDealDate: agg?.pop_min_deal ? ymd(agg.pop_min_deal) : null,
   };
   const backfill = detectBackfill(summary, dateKst);
 
@@ -213,7 +222,7 @@ export async function readDailyReport(
       busanScopedRows,
       validNonCanceledRows: validRowCount,
       outOfScopeRows: rawObservedRows - busanScopedRows,
-      distinctDealYmd: summary.distinctDealYmd,
+      distinctDealYmd: Number(agg?.months ?? 0),
       minDealDate,
       maxDealDate: agg?.max_deal ? ymd(agg.max_deal) : null,
     },

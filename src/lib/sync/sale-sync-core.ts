@@ -89,6 +89,11 @@ export function resolveSaleRange(opts: SaleSyncOptions): { from: string; to: str
 export interface SaleCellOptions {
   /** CRON_DURABLE_PROGRESS_V1 — 실행의 남은 시간. MOLIT 시도·재시도·backoff가 이 한도를 넘지 않는다. */
   deadline?: RequestDeadline;
+  /**
+   * INCHEON_IC4 — 행을 쓰기 **직전**에 한 번 호출된다(apply에서만). 던지면 이 셀은 아무것도 쓰지 않는다.
+   * 분산 락 소유권·임대 갱신 확인용. 운영 Cron은 넘기지 않으므로 동작이 달라지지 않는다.
+   */
+  beforeWrite?: () => Promise<void>;
 }
 
 /** CRON_DURABLE_PROGRESS_V1 — 결정적 테스트용 주입점. 운영 호출(route)은 넘기지 않는다(전부 기본값). */
@@ -299,6 +304,7 @@ export async function syncOneSaleCell(
   const insertReconcileSkipped = plan.insertReconcileSkipped;
 
   if (mode === 'apply') {
+    if (cellOpts.beforeWrite) await cellOpts.beforeWrite();
     for (let i = 0; i < inserts.length; i += CHUNK_SIZE) {
       const chunk = inserts.slice(i, i + CHUNK_SIZE);
       const result = await prisma.apartmentTradeHistory.createMany({

@@ -2,6 +2,16 @@
 
 ## 2026-12-12
 
+### E-JIP INCHEON IC4 — G8.6 배포 준비 · 마스터 준비 · Wave 1 계획 (개발 브랜치, 운영 변경 0)
+
+상세: `docs/development/INCHEON_IC4_READINESS_V1.md`
+
+    마스터   파일럿 100개 단지 전부 SEED_READY · 좌표 표본 10/10 exact · 연결률 0% → 100%(적용 시) · 인천 시드 로직·계획 러너(apply 없음)
+    리포트   백필 판정 모집단에서 인천 11개 코드 제외 — 인천 과거 이력 적재일에도 부산 일간 리포트가 보류되지 않음
+    락       쓰기 직전 beforeWrite(renew)로 소유권·임대 확인, 실패 시 쓰기 0
+    Wave 1   남은 매매 1,763 + 전월세 168셀 · 호출 약 2,046 · 일일 상한은 제공자 잔여 기반 공식(오늘 3,000)
+    검증     신규 테스트 45개 통과 · 기존 실패 22개 동일 · tsc 41개 동일 · eslint·build 통과
+
 ### E-JIP INCHEON IC3 PILOT — 인천 최초 실거래 1셀 적재 PASS (운영 DB, 1셀)
 
 상세: `docs/development/INCHEON_IC3_READINESS_V1.md`

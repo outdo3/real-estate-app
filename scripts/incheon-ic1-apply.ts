@@ -133,10 +133,10 @@ async function main() {
           completeWithFencing: (p) => queue.completeWithFencing(p),
           failWithBackoff: (p) => queue.failWithBackoff(p),
         },
-        syncCell: (lawdCd, dealYmd) =>
+        syncCell: (lawdCd, dealYmd, ctx) =>
           args.dataset === 'SALE'
-            ? syncOneSaleCell(lawdCd, dealYmd, 'apply', log)
-            : syncOneRentCell(lawdCd, dealYmd, 'apply', [], log),
+            ? syncOneSaleCell(lawdCd, dealYmd, 'apply', log, { beforeWrite: ctx.beforeWrite })
+            : syncOneRentCell(lawdCd, dealYmd, 'apply', [], log, { beforeWrite: ctx.beforeWrite }),
         recordCoverage: recordCoverageCells,
         quotaRefusal: () => bridge.lastRefusal,
         now: () => Date.now(),

@@ -244,3 +244,83 @@ test('G8.6 브리지: 알 수 없는 모드 값은 조용히 넘어가지 않고
   assert.equal(unrecognizedBridgeMode({ MOLIT_QUOTA_BRIDGE_MODE: 'observe' }), null);
   assert.equal(unrecognizedBridgeMode({}), null);
 });
+
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+test('G8.6+ 쓰기 직전 락: 정상이면 임대를 TTL만큼 다시 늘리고, 만료됐으면 쓰기 전에 멈춘다(재시도 횟수 불변)', async () => {
+  let t = 1_000_000;
+  let expiryAfterRenew = 0;
+  const ok = harness({
+    now: () => t,
+    syncCell: async (l, y, ctx) => {
+      t += 4 * 60_000; // 수집이 오래 걸려도 TTL(5분) 안
+      await ctx.beforeWrite();
+      expiryAfterRenew = (await ok.deps.lockStore.getLock(`sync:SALE:${l}:${y}`))!.expiresAtMs;
+      return report(l, y);
+    },
+  });
+  const done = await runIncheonBackfill({ ...input, cells: [cells[1]] }, ok.deps);
+  assert.equal(done.stopReason, null);
+  assert.equal(expiryAfterRenew, t + 5 * 60_000); // 쓰기 시작 시점부터 전체 임대가 남는다
+
+  let wrote = false;
+  const lost = harness({
+    now: () => t,
+    syncCell: async (l, y, ctx) => {
+      t += 10 * 60_000; // TTL 초과 — 락 만료
+      await ctx.beforeWrite(); // 던진다
+      wrote = true;
+      return report(l, y);
+    },
+  });
+  const res = await runIncheonBackfill({ ...input, cells }, lost.deps);
+  assert.match(res.stopReason ?? '', /^LOCK_LOST_BEFORE_WRITE:LOCK_EXPIRED/);
+  assert.equal(wrote, false);
+  assert.equal(lost.covered.length, 0);
+  assert.equal(lost.tasks.get('SALE:28177:202612')?.status, 'PENDING');
+  assert.equal(lost.tasks.get('SALE:28177:202612')?.retryCount, 0);
+  assert.equal(lost.calls.length, 0);
+});
+
+test('G8.6+ 쓰기 직전 락: 다른 실행자가 락을 가져갔으면(OWNER_MISMATCH) 쓰지 않고 멈춘다', async () => {
+  let t = 1_000_000;
+  const stolen = harness({
+    now: () => t,
+    syncCell: async (l, y, ctx) => {
+      t += 6 * 60_000;
+      // 만료 후 다른 실행자가 같은 셀 락을 선점
+      await stolen.deps.lockStore.acquire({ lockKey: `sync:SALE:${l}:${y}`, ownerId: 'other-runner', ttlMs: 300_000, nowMs: t });
+      await ctx.beforeWrite();
+      return report(l, y);
+    },
+  });
+  const res = await runIncheonBackfill({ ...input, cells: [cells[1]] }, stolen.deps);
+  assert.match(res.stopReason ?? '', /^LOCK_LOST_BEFORE_WRITE:(OWNER_MISMATCH|FENCING_MISMATCH)/);
+  assert.equal(stolen.covered.length, 0);
+});
+
+test('G8.6+ 계약: 매매·전월세 코어는 첫 DB 쓰기 앞에서 beforeWrite를 부르고, 옵션이 없으면 아무 일도 하지 않는다', () => {
+  for (const [file, firstWrite] of [
+    ['sale-sync-core.ts', 'apartmentTradeHistory.createMany'],
+    ['rent-sync-core.ts', 'apartmentRentHistory.createMany'],
+  ] as const) {
+    const src = fs.readFileSync(path.resolve(__dirname, file), 'utf8');
+    const hook = src.indexOf('cellOpts.beforeWrite) await cellOpts.beforeWrite()');
+    const write = src.indexOf(firstWrite);
+    assert.ok(hook > 0 && write > hook, `${file}: beforeWrite가 첫 쓰기 앞에 없다`);
+    assert.equal(src.split('cellOpts.beforeWrite) await').length - 1, 1, `${file}: 호출은 정확히 한 곳`);
+  }
+});
+
+import { isPublicRegionAllowed } from '../region/enablement';
+import { INCHEON_ALL_11_DISTRICTS, INCHEON_LEGACY_PRE_202607_CODES } from '../region/incheon-ic1-readiness';
+
+test('INCHEON_IC4 배포 안전: 인천 현행·구코드는 모든 공개·수집 축에서 닫혀 있다(배포해도 공개·자동수집 0)', () => {
+  const axes = ['app', 'search', 'map', 'detail', 'report', 'stats', 'supply', 'sitemap', 'seoIndex', 'cronSync'] as const;
+  for (const code of [...INCHEON_ALL_11_DISTRICTS, ...INCHEON_LEGACY_PRE_202607_CODES]) {
+    for (const axis of axes) assert.equal(isPublicRegionAllowed(code, axis), false, `${code}.${axis}`);
+  }
+  // 기존 지역은 그대로 열려 있다(회귀 보호)
+  assert.equal(isPublicRegionAllowed('26350', 'app'), true);
+});

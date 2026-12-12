@@ -13,6 +13,7 @@
 // 둘은 다르다. 실측(9/9): 그날 새로 확인된 89건의 계약일이 2026-02-10까지 거슬러
 // 올라간다. 이 리포트의 날짜는 **관찰일**이며, 계약일은 행마다 따로 보여준다.
 
+import { INCHEON_ALL_11_DISTRICTS } from '../region/incheon-ic1-readiness';
 import {
   SALE_DEFAULT_OVERLAP_MONTHS,
   SALE_RECHECK_MAX_MONTHS_BACK,
@@ -20,6 +21,20 @@ import {
 
 /** 한국은 현재 서머타임이 없다. 고정 +09:00으로 안전하게 계산할 수 있다(§2). */
 export const KST_OFFSET_MINUTES = 9 * 60;
+
+/**
+ * 백필 판정 모집단에서 뺄 지역(INCHEON_IC4).
+ *
+ * §6은 백필 판정 모집단을 "스코프 필터 이전 전체 관측"으로 정했다(부산만 보면 8/29 같은 전국 백필의 모양이 흐려진다).
+ * 그런데 인천 과거 이력(2006~) 단계 적재가 같은 날 들어오면 부산 리포트와 무관한 행 때문에 그날 부산 리포트가 보류된다.
+ * 인천 행은 부산 발행 행(busan/valid 집계)에 한 줄도 섞이지 않으므로, **승인된 지역 백필 적재분만** 모집단에서 뺀다.
+ * 부산 코드, 서울·경기, 지역이 알려지지 않은 행은 그대로 센다.
+ */
+export const BACKFILL_POPULATION_EXCLUDED_LAWD_CODES: readonly string[] = [...INCHEON_ALL_11_DISTRICTS];
+
+export function isBackfillPopulationLawdCd(lawdCd: string): boolean {
+  return !BACKFILL_POPULATION_EXCLUDED_LAWD_CODES.includes(lawdCd);
+}
 
 /**
  * 증분 관찰이 실제로 존재하는 첫 날(KST).

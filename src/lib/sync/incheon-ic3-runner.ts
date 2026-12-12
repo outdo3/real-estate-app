@@ -107,11 +107,24 @@ export interface IncheonQuotaPreflight {
   maxProviderAgeMs?: number;
 }
 
+/** 쓰기 직전 락을 잃은 것을 알리는 오류. 그 셀은 아무것도 쓰지 않았다. */
+export class LockLostBeforeWriteError extends Error {
+  constructor(readonly reason: string) {
+    super(`LOCK_LOST_BEFORE_WRITE:${reason}`);
+    this.name = 'LockLostBeforeWriteError';
+  }
+}
+
+export interface IncheonCellContext {
+  /** 거래 행을 쓰기 직전에 호출한다 — 락 소유권(owner·fencing token·만료)을 확인하고 임대를 TTL만큼 다시 늘린다. */
+  beforeWrite: () => Promise<void>;
+}
+
 export interface IncheonRunnerDeps {
   quota?: IncheonQuotaPreflight;
   lockStore: DistributedLockStore;
   checkpoints: IncheonCheckpointStore;
-  syncCell: (lawdCd: string, dealYmd: string) => Promise<CellReport>;
+  syncCell: (lawdCd: string, dealYmd: string, ctx: IncheonCellContext) => Promise<CellReport>;
   recordCoverage: RecordCoverageFn;
   /** 중앙 쿼터 브리지가 마지막으로 요청을 거절한 이유(없으면 null). */
   quotaRefusal: () => string | null;
@@ -219,10 +232,26 @@ export async function runIncheonBackfill(input: IncheonRunInput, deps: IncheonRu
 
     let report: CellReport | null = null;
     let error: string | null = null;
+    let lockLost: string | null = null;
+    const ttlMs = input.lockTtlMs ?? 5 * 60_000;
+    const ctx: IncheonCellContext = {
+      beforeWrite: async () => {
+        const renewed = await deps.lockStore.renew({ ...fence, ttlMs, nowMs: deps.now() });
+        if (!renewed.ok) throw new LockLostBeforeWriteError(renewed.reason);
+      },
+    };
     try {
-      report = await deps.syncCell(lawdCd, dealYmd);
+      report = await deps.syncCell(lawdCd, dealYmd, ctx);
     } catch (e) {
+      if (e instanceof LockLostBeforeWriteError) lockLost = e.reason;
       error = e instanceof Error ? e.message : String(e);
+    }
+    if (lockLost) {
+      // 락을 잃었으면 이 셀은 쓰지 않았다. 재시도 횟수를 올리지 않고(원천 실패가 아님) 셀을 PENDING으로 두고 멈춘다.
+      await release();
+      push(null, 'STOPPED');
+      result.stopReason = `LOCK_LOST_BEFORE_WRITE:${lockLost}`;
+      break;
     }
 
     const verified = report != null && isVerifiedCellStatus(report.status);
